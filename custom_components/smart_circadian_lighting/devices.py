@@ -129,25 +129,27 @@ class LightAdapter:
         return self.hass.states.get(self.entity_id)
 
     async def async_set_level(
-        self, brightness: int, kelvin: int | None = None, transition: float = 0
+        self, brightness: int | None, kelvin: int | None = None, transition: float = 0
     ) -> bool:
-        """Set an on light's brightness (and color temp, if given and supported).
+        """Set an on light's brightness and/or color temp (if given and supported).
 
         Returns True if a command was sent. Off or offline lights get nothing (D6, D8). For
         preloaded switches, a reported level already equal on the native scale is a no-op (D2).
+        `brightness=None` sends color only (O13: color follows its schedule under a brightness
+        override).
         """
         state = self._state()
         if is_offline(state) or state.state != STATE_ON:
             return False
-        data: dict[str, Any] = {
-            ATTR_ENTITY_ID: self.entity_id,
-            ATTR_BRIGHTNESS: brightness,
-            ATTR_TRANSITION: transition,
-        }
+        data: dict[str, Any] = {ATTR_ENTITY_ID: self.entity_id, ATTR_TRANSITION: transition}
+        if brightness is not None:
+            data[ATTR_BRIGHTNESS] = brightness
         if kelvin is not None and ColorMode.COLOR_TEMP in (
             state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) or ()
         ):
             data[ATTR_COLOR_TEMP_KELVIN] = kelvin
+        elif brightness is None:
+            return False
         elif self.supports_preload:
             reported = state.attributes.get(ATTR_BRIGHTNESS)
             if reported is not None and self.scale.to_native(reported) == self.scale.to_native(

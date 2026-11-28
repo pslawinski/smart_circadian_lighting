@@ -107,12 +107,16 @@ the light entity while it is on and online.
   next step continues the ramp.
 - O8 A person may refine a soft hold. Each new report is judged again by O5–O7 against the
   current target.
+  A result of "keep tracking" ends the hold (owner, step 07). In a steady period a new report
+  just moves the held level.
 
 ### During a steady period
 - O9 Manual changes are left alone (B5 means nothing overwrites them).
 - O10 At ramp start, a light's current level is judged against the ramp start target by O5/O6.
   Example: dimmed to 25 % at 17:00 → evening ramp starts at 19:30 → soft hold at 25 %.
   Brightened at 23:00 → morning ramp starts → soft hold.
+  A zero-length ramp is not judged: a light still at the last command gets the new level,
+  anything else is left alone (owner, step 07).
 
 ### Behavior while overridden
 - O11 Hard override: no brightness commands. It clears at turn-off (O15), so the light returns

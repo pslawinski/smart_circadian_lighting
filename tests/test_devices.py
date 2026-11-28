@@ -330,3 +330,14 @@ async def test_kasa_legacy_protocol_round_trip(monkeypatch):
     assert opened == [("10.0.0.5", 9999)]
     assert json.loads(devices._kasa_xor(bytes(written[4 : 4 + n]), decrypt=True)) == request
     assert result["smartlife.iot.dimmer"]["set_brightness"]["err_code"] == 0
+
+
+async def test_color_only_command(hass):
+    """O13: brightness=None sends color only; nothing at all if the bulb has no color temp."""
+    calls = async_mock_service(hass, "light", "turn_on")
+    hass.states.async_set("light.bulb", STATE_ON, COLOR_ATTRS)
+    hass.states.async_set("light.dim", STATE_ON, {"supported_color_modes": ["brightness"]})
+    assert await LightAdapter(hass, "light.bulb").async_set_level(None, kelvin=3000)
+    assert not await LightAdapter(hass, "light.dim").async_set_level(None, kelvin=3000)
+    assert calls[0].data == {"entity_id": "light.bulb", "transition": 0, "color_temp_kelvin": 3000}
+    assert len(calls) == 1

@@ -10,16 +10,19 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 04 uv + Python 3.14, legacy tests/code removed from main, skeleton loads one entry, CI fails on lint/test.
 - 05 `schedule.py`: pure brightness/color schedule (B1–B5, C1–C8), June example tested.
 - 06 `devices.py`: adapters (D1–D6, D8), tolerance per scale (Matter 1–254); Q3 verified. Param 25 is set by the owner's commissioning script.
+- 07 `overrides.py`: pure per-light `OverrideEngine` (O1–O20, D2, D6–D8); owner decided O8/O10 edge cases (in spec).
 
 ## Next
 
-### 07 Override engine (O1–O20)
-Pure per-light state machine: inputs are reports, ticks, clear events; outputs are commands.
-Tests cover every O rule, including the legacy failures (O1 OR-bug, O4 overwrite race).
-Use `devices.py`: `adapter.matches(reported, commanded)` is O1/D7 (tolerance in 0–255); `async_set_level` / `async_preload` return False when skipped (off, offline, rate limit), so retry preload on the next target change. D7 resync logic belongs here.
-
 ### 08 HA wiring and persistence (P1–P4, N1, N2)
 Entities, timers, state listener, store. End-to-end tests through the real state machine.
+One `OverrideEngine` per light (tolerance from the adapter, threshold % → 0–255). Feed it
+`on_report` (state changes → `Report`), `on_tick` (every timer, with the current `Report`),
+`clear` (button/Force Update), `expire(cutoff)` (clear times, and at startup with the last one);
+pass `Target(period, step_target during ramps else brightness_at, kelvin or None)`. Run returned
+`SetLevel`/`Preload` via `adapter.async_set_level` (brightness may be None) / `async_preload`.
+Persist `engine.state` (`OverrideState`). Set `engine.disabled` from the O18 switch. A preload
+skipped by the rate limit at the last tick before a steady period needs one retry timer.
 Use `schedule.py`: brightness is 0–255; build `ColorSettings(...).for_day(cycle, sun_times_for(hass, day))`
 daily (C7); `sun_times_for` returns None on polar days; left unhandled by owner decision (never polar at the house). Timers: `next_boundary`, 60 s
 `step_target` in ramps, 5 min while `in_sun_curve`.
