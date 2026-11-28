@@ -209,7 +209,8 @@ Each light is handled by an adapter chosen from the entity's platform and device
 - Q2 Fast test ramp: dropped (out of scope); time-travel tests cover ramps, step 10 watches a
   real one.
 - Q3 Z-Wave allowlist: ZEN77 (19 in the house) and ZEN72 (owner is adding some). Parameter 18 is
-  the custom on-level on both; its range and the turn-on-mode parameter it depends on are
-  checked against the Z-Wave JS device files in step 06. Other models are added only after the
+  the custom on-level on both. Checked in step 06 against the Z-Wave JS device files: range
+  0–99, 0 meaning "previous brightness" (so writes use 1–99); a single tap uses it only when
+  parameter 25 (single-tap upper paddle behavior) is 1. Other models are added only after the
   same check.
 - Q4 Force Update clears overrides, same as Clear Override (O17).
