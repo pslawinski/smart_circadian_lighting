@@ -7,19 +7,16 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 01 Spec, session rules, legacy branch/tag (pushed).
 - 02 Spec review; spec approved.
 - 03 Legacy options-save hotfix on `legacy`, tag `legacy-fix-1` (not tested against HA; owner deploys).
+- 04 uv + Python 3.14, legacy tests/code removed from main, skeleton loads one entry, CI fails on lint/test.
 
 ## Next
-
-### 04 Dev environment and skeleton
-`uv` project on Python 3.13, `pytest-homeassistant-custom-component` matching HA 2026.11.
-Delete the legacy tests (main has no HA in the venv yet; `uv sync` after adding it). Minimal integration that loads one config entry in a real `hass`
-fixture, plus one passing test. Fix CI so lint/test failures fail the build.
 
 ### 05 Schedule module (B1–B5, C1–C8)
 Pure functions: brightness target, color target, ramp/steady mode, next ramp boundary.
 No HA imports beyond `dt_util`/sun. Tests include the June worked example from the spec.
 Legacy math to borrow: `circadian_logic.py` (`get_progress`, `get_transition_times`) and
 `color_temp_logic.py` (`interpolate_temp`, `_parse_time`).
+Test plugin is 0.13.375 (pins HA 2026.10.4; no 2026.11 release yet). Bump it in `pyproject.toml` once one exists.
 
 ### 06 Device adapters (D1–D7)
 Bulb, ZEN77/ZEN72 (parameter 18), Kasa HS220 (raw command through TP-Link's connection), tolerance

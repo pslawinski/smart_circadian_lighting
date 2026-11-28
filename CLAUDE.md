@@ -35,6 +35,6 @@ Repo: ~/Projects/smart_circadian_lighting. Follow CLAUDE.md. Do step <NN> in doc
 Keep it that short. Everything else belongs in PLAN.md.
 
 ## Environment
-- Python via `uv` (project venv, Python 3.13). `uv sync` installs dev deps.
+- Python via `uv` (project venv, Python 3.14; HA 2026.11 needs >=3.14.2). `uv sync` installs dev deps.
 - Live Home Assistant config share: `/Volumes/config` (HA 2026.11.3). Deploy by copying
   `custom_components/smart_circadian_lighting/` there; the owner restarts HA.
