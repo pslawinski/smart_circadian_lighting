@@ -58,17 +58,23 @@ class Scale:
 
     native_min: int
     native_max: int
+    affine: bool = False  # maps 0-255 onto native_min..native_max (Matter) instead of 0..max
 
     def to_native(self, brightness: int) -> int:
         """HA 0-255 to native, the way HA's integration converts it (0 stays off)."""
         if brightness <= 0:
             return 0
+        if self.affine:
+            span = self.native_max - self.native_min
+            return round(span * brightness / 255 + self.native_min)
         if self.native_max == 255:
             return brightness
         return max(self.native_min, round(brightness * self.native_max / 255))
 
     def to_ha(self, native: int) -> int:
         """Native to HA 0-255, the way HA's integration reports it."""
+        if self.affine:
+            return round(255 * (native - self.native_min) / (self.native_max - self.native_min))
         if self.native_max == 255:
             return native
         return round(native * 255 / self.native_max)
@@ -80,6 +86,7 @@ class Scale:
 
 
 BULB_SCALE = Scale(0, 255)
+MATTER_SCALE = Scale(1, 254, affine=True)  # HA's Matter default level range
 ZWAVE_SCALE = Scale(1, 99)
 KASA_SCALE = Scale(1, 100)
 
@@ -96,8 +103,14 @@ class LightAdapter:
     supports_preload = False
 
     def __init__(
-        self, hass: HomeAssistant, entity_id: str, clock: Callable[[], float] = time.monotonic
+        self,
+        hass: HomeAssistant,
+        entity_id: str,
+        clock: Callable[[], float] = time.monotonic,
+        scale: Scale | None = None,
     ) -> None:
+        if scale is not None:
+            self.scale = scale
         self.hass = hass
         self.entity_id = entity_id
         self._clock = clock
@@ -261,4 +274,6 @@ def create_adapter(hass: HomeAssistant, entity_id: str, **kw) -> LightAdapter:
         and entry.config_entry_id is not None
     ):
         return KasaAdapter(hass, entity_id, entry.config_entry_id, **kw)
+    if entry.platform == "matter":
+        return LightAdapter(hass, entity_id, scale=MATTER_SCALE, **kw)
     return LightAdapter(hass, entity_id, **kw)

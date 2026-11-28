@@ -9,7 +9,7 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 03 Legacy options-save hotfix on `legacy`, tag `legacy-fix-1` (not tested against HA; owner deploys).
 - 04 uv + Python 3.14, legacy tests/code removed from main, skeleton loads one entry, CI fails on lint/test.
 - 05 `schedule.py`: pure brightness/color schedule (B1–B5, C1–C8), June example tested.
-- 06 `devices.py`: adapters (D1–D6, D8), tolerance per scale; Q3 verified (param 25 must be 1).
+- 06 `devices.py`: adapters (D1–D6, D8), tolerance per scale (Matter 1–254); Q3 verified. Param 25 is set by the owner's commissioning script.
 
 ## Next
 
@@ -29,4 +29,4 @@ Test plugin is 0.13.375 (pins HA 2026.10.4); bump in `pyproject.toml` once a 202
 Options edit without re-creating; existing three groups load; entity IDs from S3 preserved.
 
 ### 10 Deploy and verify on the real house
-Check parameter 25 = 1 on every ZEN77/ZEN72 (else paddle-on ignores the preload). Copy to `/Volumes/config`, owner restarts, watch one evening ramp. Then retire `kasa_smart_dim`.
+Copy to `/Volumes/config`, owner restarts, watch one evening ramp. Then retire `kasa_smart_dim`.

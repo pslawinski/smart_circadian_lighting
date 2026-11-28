@@ -15,6 +15,7 @@ from custom_components.smart_circadian_lighting import devices
 from custom_components.smart_circadian_lighting.devices import (
     BULB_SCALE,
     KASA_SCALE,
+    MATTER_SCALE,
     ZWAVE_SCALE,
     KasaAdapter,
     LightAdapter,
@@ -85,7 +86,8 @@ async def test_allowlisted_zooz_and_kasa_hs220(hass):
 
 def test_tolerance_is_worst_round_trip():
     """D5: tolerance comes from each native scale, matching a brute-force round trip."""
-    for scale, expected in ((BULB_SCALE, 0), (ZWAVE_SCALE, 2), (KASA_SCALE, 2)):
+    cases = ((BULB_SCALE, 0), (MATTER_SCALE, 1), (ZWAVE_SCALE, 2), (KASA_SCALE, 2))
+    for scale, expected in cases:
         worst = max(abs(scale.to_ha(scale.to_native(b)) - b) for b in range(1, 256))
         assert scale.tolerance == worst == expected
     assert Scale(1, 10).tolerance > KASA_SCALE.tolerance  # computed, not hard-coded
@@ -99,6 +101,17 @@ def test_scale_matches_ha_conversions():
     assert KASA_SCALE.to_native(128) == 50
     assert KASA_SCALE.to_ha(50) == 128
     assert ZWAVE_SCALE.to_native(0) == 0
+    assert MATTER_SCALE.to_native(255) == 254  # HA renormalizes 0-255 onto Matter's 1-254
+    assert MATTER_SCALE.to_ha(254) == 255
+
+
+async def test_bulb_tolerance_per_platform(hass):
+    """D5: Matter bulbs use their 1-254 scale; other bulbs (template, KL125) stay 0-255."""
+    register(hass, "matter", "Signify", "Hue", "light.bulb")
+    register(hass, "tplink", "TP-Link", "KL125", "light.kl125")
+    assert create_adapter(hass, "light.bulb").tolerance == 1
+    assert create_adapter(hass, "light.kl125").tolerance == 0
+    assert create_adapter(hass, "light.template").tolerance == 0
 
 
 async def test_matches_within_tolerance(hass):

@@ -154,7 +154,7 @@ Each light is handled by an adapter chosen from the entity's platform and device
   it on; while on it changes the live level, which is why D8 limits preload to off.
   Uses TP-Link's real on/off state. No separate polling or discovery. Fallback if the private
   method disappears: send the legacy Kasa command to the host stored in the TP-Link entry.
-- D5 Tolerance is computed from the light's native scale (Z-Wave 0–99, Kasa 1–100, bulbs 0–255)
+- D5 Tolerance is computed from the light's native scale (Z-Wave 0–99, Kasa 1–100, Matter 1–254, other bulbs 0–255)
   as the worst round-trip error to and from HA's 0–255 scale, not hard-coded.
 - D6 Unavailable/unknown: the light is offline. Offline lights get no commands; override state
   is unchanged.
