@@ -4,19 +4,15 @@ One step per session. Keep this file short: done steps collapse to one line.
 Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 
 ## Done
-- 01 Spec, session rules, legacy branch/tag (branch and tag pushed once a GitHub login exists).
+- 01 Spec, session rules, legacy branch/tag (pushed).
 - 02 Spec review; spec approved.
+- 03 Legacy options-save hotfix on `legacy`, tag `legacy-fix-1` (not tested against HA; owner deploys).
 
 ## Next
 
-### 03 Hotfix legacy settings save (optional, on branch `legacy`)
-One line in `config_flow.py`, options step: `async_abort_entry_with_options(...)` →
-`async_create_entry(data=...)`. Tag `legacy-fix-1`. Owner copies it to `/Volumes/config` and
-restarts. Lets groups be edited while the rewrite happens.
-
 ### 04 Dev environment and skeleton
 `uv` project on Python 3.13, `pytest-homeassistant-custom-component` matching HA 2026.11.
-Delete the legacy tests. Minimal integration that loads one config entry in a real `hass`
+Delete the legacy tests (main has no HA in the venv yet; `uv sync` after adding it). Minimal integration that loads one config entry in a real `hass`
 fixture, plus one passing test. Fix CI so lint/test failures fail the build.
 
 ### 05 Schedule module (B1–B5, C1–C8)
