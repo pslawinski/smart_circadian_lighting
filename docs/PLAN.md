@@ -8,15 +8,9 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 02 Spec review; spec approved.
 - 03 Legacy options-save hotfix on `legacy`, tag `legacy-fix-1` (not tested against HA; owner deploys).
 - 04 uv + Python 3.14, legacy tests/code removed from main, skeleton loads one entry, CI fails on lint/test.
+- 05 `schedule.py`: pure brightness/color schedule (B1–B5, C1–C8), June example tested.
 
 ## Next
-
-### 05 Schedule module (B1–B5, C1–C8)
-Pure functions: brightness target, color target, ramp/steady mode, next ramp boundary.
-No HA imports beyond `dt_util`/sun. Tests include the June worked example from the spec.
-Legacy math to borrow: `circadian_logic.py` (`get_progress`, `get_transition_times`) and
-`color_temp_logic.py` (`interpolate_temp`, `_parse_time`).
-Test plugin is 0.13.375 (pins HA 2026.10.4; no 2026.11 release yet). Bump it in `pyproject.toml` once one exists.
 
 ### 06 Device adapters (D1–D7)
 Bulb, ZEN77/ZEN72 (parameter 18), Kasa HS220 (raw command through TP-Link's connection), tolerance
@@ -30,6 +24,10 @@ Tests cover every O rule, including the legacy failures (O1 OR-bug, O4 overwrite
 
 ### 08 HA wiring and persistence (P1–P4, N1, N2)
 Entities, timers, state listener, store. End-to-end tests through the real state machine.
+Use `schedule.py`: brightness is 0–255; build `ColorSettings(...).for_day(cycle, sun_times_for(hass, day))`
+daily (C7); `sun_times_for` returns None on polar days (unhandled). Timers: `next_boundary`, 60 s
+`step_target` in ramps, 5 min while `in_sun_curve`.
+Test plugin is 0.13.375 (pins HA 2026.10.4); bump in `pyproject.toml` once a 2026.11 release exists.
 
 ### 09 Config flow, migration, entities (S1–S5)
 Options edit without re-creating; existing three groups load; entity IDs from S3 preserved.
