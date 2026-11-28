@@ -1,6 +1,6 @@
 # Smart Circadian Lighting — Specification
 
-Status: **draft for review**. This document is the source of truth for the rewrite.
+Status: **approved** (2026-11-28). This document is the source of truth for the rewrite.
 Rule IDs (B1, O4, …) are stable; tests reference them. When a rule changes, edit it here first.
 
 ## 1. Purpose
@@ -22,7 +22,8 @@ deliberate choice.
 - G10 Light on the network: no extra polling; device config written only when it changes.
 
 ### Out of scope
-Motion, presence, scenes, sun-based brightness, per-room profiles.
+Motion, presence, scenes, sun-based brightness, per-room profiles, a fast "test ramp" action
+(ramps are verified by time-travel tests instead).
 
 ## 2. Terms
 
@@ -31,6 +32,7 @@ Motion, presence, scenes, sun-based brightness, per-room profiles.
 - **Ramp**: the morning or evening transition period. **Steady**: day or night.
 - **Direction**: morning ramp goes up (brightening); evening ramp goes down (dimming).
 - **Threshold**: `manual_override_threshold` (percent), converted to the 0–255 scale.
+- **Color threshold**: per-group setting in kelvin (default 300 K) for color overrides (O19).
 - **Tolerance**: the rounding error of a light's native scale (see D5).
 - **Preload**: setting the level a switch will turn on at while it is off.
 - **Soft hold**: the light keeps the person's level until the schedule catches up.
@@ -40,7 +42,9 @@ Motion, presence, scenes, sun-based brightness, per-room profiles.
 ## 3. Brightness schedule
 
 - B1 Four times per group: morning start, morning end, evening start, evening end. Fixed clock
-  times. Any of them may cross midnight.
+  times. Any of them may cross midnight. The config flow rejects times that are not in cyclic
+  order (morning start ≤ morning end ≤ evening start ≤ evening end ≤ next morning start).
+  A zero-length ramp is allowed and means an instant switch.
 - B2 Night (evening end → morning start): night brightness. Day (morning end → evening start):
   day brightness.
 - B3 Morning ramp: linear from night to day brightness. Evening ramp: linear from day to night.
@@ -85,12 +89,13 @@ the light entity while it is on and online.
 - O1 A report is ours if its brightness is within tolerance of the last commanded brightness.
   Brightness and color are judged **separately**: a matching color never excuses a brightness
   change, and vice versa.
-- O2 While a fade is running, a brightness between the fade's start and end (± tolerance) is ours.
+- O2 While a fade is running, and for a 10 s grace period after it ends (late Z-Wave reports),
+  a brightness between the fade's start and end (± tolerance) is ours.
 - O3 The value in the report is the value judged. The integration never replaces it with a
   fresh poll and never forces a poll before a command.
 - O4 Before sending a step, the integration compares the light's current reported state to what
   it expects. If they differ and the difference isn't ours, it judges that change first (O5–O8)
-  and does not overwrite it. (Legacy bug: a step undid the person's change before it was judged.)
+  and sends the step only if the result is "keep tracking" (O7). (Legacy bug: a step undid the person's change before it was judged.)
 
 ### During a ramp
 - O5 **Against** the direction (dimming in the morning, brightening in the evening) and past the
@@ -110,9 +115,10 @@ the light entity while it is on and online.
   Brightened at 23:00 → morning ramp starts → soft hold.
 
 ### Behavior while overridden
-- O11 Hard override: no brightness commands. Preload (D3) keeps tracking the schedule, so
-  turning the light off and on returns it to schedule.
-- O12 Soft hold: no brightness commands. Preload is pinned to the held level. Survives off/on.
+- O11 Hard override: no brightness commands. It clears at turn-off (O15), so the light returns
+  to schedule on the next turn-on.
+- O12 Soft hold: no brightness commands. While off, preload (D8) is pinned to the held level.
+  Survives off/on.
 - O13 Color commands are unaffected by brightness overrides, and vice versa.
 
 ### Clearing
@@ -138,13 +144,14 @@ Each light is handled by an adapter chosen from the entity's platform and device
 
 - D1 **Bulbs** (any light without preload: Matter, TP-Link KL125, template, others): no preload.
 - D2 **Turn-on**: when a light turns on and is not held or overridden, set it to its target with
-  no fade. For preloaded switches this is a no-op if the reported level already matches.
-- D3 **Z-Wave Zooz ZEN77** (allowlisted by manufacturer + model): preload via config parameter 18
+  no fade (brightness, plus color for color bulbs without a color override). For preloaded switches this is a no-op if the reported level already matches.
+- D3 **Z-Wave Zooz ZEN77 and ZEN72** (allowlisted by manufacturer + model): preload via config parameter 18
   (1–99). Written only when the device-scale value changes, at most once per minute per light.
   Other Z-Wave models get no parameter writes unless added to the allowlist.
 - D4 **Kasa HS220** (via HA's built-in TP-Link integration): preload by sending the raw
   `smartlife.iot.dimmer` / `set_brightness` command through TP-Link's existing device
-  connection (from the entity's config entry). This changes the level without turning it on.
+  connection (from the entity's config entry). While off, this changes the level without turning
+  it on; while on it changes the live level, which is why D8 limits preload to off.
   Uses TP-Link's real on/off state. No separate polling or discovery. Fallback if the private
   method disappears: send the legacy Kasa command to the host stored in the TP-Link entry.
 - D5 Tolerance is computed from the light's native scale (Z-Wave 0–99, Kasa 1–100, bulbs 0–255)
@@ -154,11 +161,15 @@ Each light is handled by an adapter chosen from the entity's platform and device
 - D7 On reconnect: a level matching the last command (O1) is not an override (covers bulbs that
   restore after power loss); the light is resynced to target unless held or overridden. A
   differing level is judged by O5–O10.
+- D8 Lights that are off get no `light.turn_on` commands (no ramp steps, no color updates).
+  Preload is written only while the light is off: immediately when it turns off, then as the
+  target changes (subject to D3's rate limit).
 
 ## 7. Persistence
 
 - P1 Saved per group, per light: override kind (none/soft/hard), held level, color override,
-  override timestamp, last commanded brightness/color, last preload value.
+  override timestamp, last commanded brightness/color, last preload value, circadian-active
+  flag. Per group: the Disable Manual Overrides switch.
 - P2 Saves are in-memory first and written with a short delay. Concurrent lights cannot overwrite
   each other.
 - P3 Removing a light from a group deletes its saved state.
@@ -176,8 +187,10 @@ Each light is handled by an adapter chosen from the entity's platform and device
   `sensor.circadian_brightness_graph_<entry_id>` (dashboard). Keep unique IDs stable for all
   per-light entities.
 - S4 Per light: override binary sensor (attributes: kind, held level, since), target brightness
-  sensor, mode sensor, Clear Override and Force Update buttons, an on/off control for whether
-  circadian control is active.
+  sensor, mode sensor, Clear Override and Force Update buttons, and a Circadian Control
+  **switch** (replaces the legacy per-light `light` entity; its entity IDs change). When the
+  switch is off the light gets no commands and override detection stops for it; when it turns
+  back on the light is treated as a turn-on (D2) if it is on.
 - S5 Per group: Disable Manual Overrides switch, Clear All and Force Update All buttons,
   brightness graph sensor, color graph sensor (color groups).
 
@@ -190,11 +203,13 @@ Each light is handled by an adapter chosen from the entity's platform and device
   drive real state changes, and assert the service calls lights receive. Each test names the
   rule IDs it covers.
 
-## 10. Open questions
+## 10. Resolved questions
 
-- Q1 The per-light "Circadian" light entity whose on/off means "control active": keep it as a
-  light for compatibility, or replace with a switch (entity IDs change)? Default: switch, since
-  nothing found references it.
-- Q2 Keep the fast "test ramp" action? Default: drop.
-- Q3 Z-Wave allowlist: ZEN77 only? Other models must have their parameter 18 meaning verified
-  before being added.
+- Q1 Per-light control entity: a switch (S4). Nothing referenced the legacy light entity.
+- Q2 Fast test ramp: dropped (out of scope); time-travel tests cover ramps, step 10 watches a
+  real one.
+- Q3 Z-Wave allowlist: ZEN77 (19 in the house) and ZEN72 (owner is adding some). Parameter 18 is
+  the custom on-level on both; its range and the turn-on-mode parameter it depends on are
+  checked against the Z-Wave JS device files in step 06. Other models are added only after the
+  same check.
+- Q4 Force Update clears overrides, same as Clear Override (O17).

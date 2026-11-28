@@ -5,12 +5,9 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 
 ## Done
 - 01 Spec, session rules, legacy branch/tag (branch and tag pushed once a GitHub login exists).
+- 02 Spec review; spec approved.
 
 ## Next
-
-### 02 Spec review (owner + Claude, no code)
-Owner marks up `docs/SPEC.md`; resolve section 10 (open questions). Read the whole spec this time.
-Done when the spec status line says "approved".
 
 ### 03 Hotfix legacy settings save (optional, on branch `legacy`)
 One line in `config_flow.py`, options step: `async_abort_entry_with_options(...)` →
@@ -29,8 +26,10 @@ Legacy math to borrow: `circadian_logic.py` (`get_progress`, `get_transition_tim
 `color_temp_logic.py` (`interpolate_temp`, `_parse_time`).
 
 ### 06 Device adapters (D1–D7)
-Bulb, ZEN77 (parameter 18), Kasa HS220 (raw command through TP-Link's connection), tolerance
-per scale. Tests fake only the service/device calls.
+Bulb, ZEN77/ZEN72 (parameter 18), Kasa HS220 (raw command through TP-Link's connection), tolerance
+per scale. Tests fake only the service/device calls. First verify parameter 18's range and the
+turn-on-mode parameter it needs on ZEN77 and ZEN72 from the Z-Wave JS device config files (Q3).
+Preload only while off (D8): Kasa `set_brightness` changes the live level when on.
 
 ### 07 Override engine (O1–O20)
 Pure per-light state machine: inputs are reports, ticks, clear events; outputs are commands.
