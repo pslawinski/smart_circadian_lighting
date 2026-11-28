@@ -468,7 +468,7 @@ class SmartCircadianLightingOptionsFlow(config_entries.OptionsFlow):
                 self.temp_config["morning_end_brightness"] = self.temp_config[CONF_DAY_BRIGHTNESS]
                 self.temp_config["evening_start_brightness"] = self.temp_config[CONF_DAY_BRIGHTNESS]
                 _LOGGER.debug(f"Options updating entry with config: {self.temp_config}")
-                return self.async_abort_entry_with_options(self.temp_config)
+                return self.async_create_entry(data=self.temp_config)
 
             # Ensure defaults are set
             self.temp_config.setdefault(
