@@ -7,9 +7,7 @@ day 100 % (255), night 10 % (26), threshold 5 % (13), clear times 08:00 and 02:0
 
 from datetime import datetime
 
-import pytest
 from homeassistant.const import STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -35,29 +33,6 @@ BULB_ATTRS = {
 
 def local(day: int, hh: int, mm: int, ss: int = 0, month: int = 6) -> datetime:
     return datetime(2026, month, day, hh, mm, ss, tzinfo=dt_util.get_default_time_zone())
-
-
-@pytest.fixture
-def calls(hass: HomeAssistant) -> list[ServiceCall]:
-    """Fake `light.turn_on`: records the call and updates the light's state."""
-    recorded: list[ServiceCall] = []
-
-    async def turn_on(call: ServiceCall) -> None:
-        recorded.append(call)
-        eid = call.data["entity_id"]
-        attrs = dict(hass.states.get(eid).attributes)
-        for key in ("brightness", "color_temp_kelvin"):
-            if key in call.data:
-                attrs[key] = call.data[key]
-        hass.states.async_set(eid, STATE_ON, attrs)
-
-    hass.services.async_register("light", "turn_on", turn_on)
-    return recorded
-
-
-@pytest.fixture
-def polls(hass: HomeAssistant) -> list[ServiceCall]:
-    return async_mock_service(hass, "homeassistant", "update_entity")
 
 
 def set_bulb(hass, state=STATE_ON, brightness=None, eid=BULB, **extra):

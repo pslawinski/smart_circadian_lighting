@@ -77,7 +77,12 @@ class GroupConfig:
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> GroupConfig:
-        conf: Mapping[str, Any] = {**c.DEFAULTS, **entry.data, **entry.options}
+        return cls.from_conf({**entry.data, **entry.options})
+
+    @classmethod
+    def from_conf(cls, stored: Mapping[str, Any]) -> GroupConfig:
+        """Build from stored config keys (S2); unknown legacy keys are ignored."""
+        conf: Mapping[str, Any] = {**c.DEFAULTS, **stored}
         cycle = Cycle(
             *(
                 _time(conf[k])
@@ -206,6 +211,7 @@ class GroupController:
         self._next_clear: datetime | None = None
         self._unsubs: list[Callable[[], None]] = []
         self._cancel_tick: Callable[[], None] | None = None
+        self._listeners: list[Callable[[], None]] = []
 
     # --- lifecycle ------------------------------------------------------------------------
 
@@ -262,6 +268,12 @@ class GroupController:
 
     # --- public (entities) ----------------------------------------------------------------
 
+    @callback
+    def add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
+        """Call `update` whenever state or targets may have changed (entities refresh)."""
+        self._listeners.append(update)
+        return lambda: self._listeners.remove(update)
+
     async def async_clear(self, entity_id: str | None = None) -> None:
         """O17 Clear Override / Force Update (one light, or the whole group)."""
         now = dt_util.now()
@@ -302,6 +314,10 @@ class GroupController:
         if cs is not None:
             kelvin = cs.step_target(t) if cs.period_at(t).is_ramp else cs.kelvin_at(t)
         return Target(period, brightness, kelvin)
+
+    def color_schedule(self, now: datetime) -> ColorSchedule | None:
+        """Today's resolved color schedule, or None (color off, or polar day)."""
+        return self._color_schedule(now)
 
     # --- inputs ---------------------------------------------------------------------------
 
@@ -418,3 +434,5 @@ class GroupController:
     def _save(self) -> None:
         """P2: one delayed write of the whole group's in-memory state."""
         self._store.async_delay_save(self._dump, c.SAVE_DELAY)
+        for update in list(self._listeners):
+            update()

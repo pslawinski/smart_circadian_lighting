@@ -1,0 +1,117 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "New circadian light group",
+        "data": {
+          "name": "Name",
+          "lights": "Lights",
+          "morning_start_time": "Morning ramp start",
+          "morning_end_time": "Morning ramp end",
+          "evening_start_time": "Evening ramp start",
+          "evening_end_time": "Evening ramp end",
+          "night_brightness": "Night brightness (%)",
+          "day_brightness": "Day brightness (%)",
+          "manual_override_threshold": "Override threshold (%)",
+          "morning_override_clear_time": "Clear overrides at (morning)",
+          "evening_override_clear_time": "Clear overrides at (evening)",
+          "color_temp_enabled": "Control color temperature"
+        }
+      },
+      "color": {
+        "title": "Color temperature",
+        "description": "Each ramp time can follow the brightness ramp (sync), be a fixed time, or be sunrise/sunset plus an offset in minutes (negative = before).",
+        "data": {
+          "night_color_temp_kelvin": "Night color",
+          "sunrise_sunset_color_temp_kelvin": "Sunrise/sunset color",
+          "midday_color_temp_kelvin": "Midday color",
+          "color_curve_type": "Daytime curve",
+          "color_temp_manual_override_threshold": "Color override threshold (K)",
+          "color_morning_start_type": "Morning color ramp start",
+          "color_morning_start_fixed_time": "Morning start: fixed time",
+          "color_morning_start_sun_offset": "Morning start: sun offset",
+          "color_morning_end_type": "Morning color ramp end",
+          "color_morning_end_fixed_time": "Morning end: fixed time",
+          "color_morning_end_sun_offset": "Morning end: sun offset",
+          "color_evening_start_type": "Evening color ramp start",
+          "color_evening_start_fixed_time": "Evening start: fixed time",
+          "color_evening_start_sun_offset": "Evening start: sun offset",
+          "color_evening_end_type": "Evening color ramp end",
+          "color_evening_end_fixed_time": "Evening end: fixed time",
+          "color_evening_end_sun_offset": "Evening end: sun offset"
+        }
+      }
+    },
+    "error": {
+      "invalid_time": "A time is not valid.",
+      "times_out_of_order": "Ramp times must be in order through the day: morning start, morning end, evening start, evening end.",
+      "no_lights": "Pick at least one light.",
+      "fixed_time_required": "Pick a time for a fixed ramp time."
+    }
+  },
+  "selector": {
+    "color_time": {
+      "options": {
+        "sync": "Sync with brightness",
+        "fixed": "Fixed time",
+        "sunrise": "Sunrise",
+        "sunset": "Sunset"
+      }
+    },
+    "curve": {
+      "options": {
+        "cosine": "Cosine",
+        "linear": "Linear"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Circadian light group",
+        "data": {
+          "lights": "Lights",
+          "morning_start_time": "Morning ramp start",
+          "morning_end_time": "Morning ramp end",
+          "evening_start_time": "Evening ramp start",
+          "evening_end_time": "Evening ramp end",
+          "night_brightness": "Night brightness (%)",
+          "day_brightness": "Day brightness (%)",
+          "manual_override_threshold": "Override threshold (%)",
+          "morning_override_clear_time": "Clear overrides at (morning)",
+          "evening_override_clear_time": "Clear overrides at (evening)",
+          "color_temp_enabled": "Control color temperature"
+        }
+      },
+      "color": {
+        "title": "Color temperature",
+        "description": "Each ramp time can follow the brightness ramp (sync), be a fixed time, or be sunrise/sunset plus an offset in minutes (negative = before).",
+        "data": {
+          "night_color_temp_kelvin": "Night color",
+          "sunrise_sunset_color_temp_kelvin": "Sunrise/sunset color",
+          "midday_color_temp_kelvin": "Midday color",
+          "color_curve_type": "Daytime curve",
+          "color_temp_manual_override_threshold": "Color override threshold (K)",
+          "color_morning_start_type": "Morning color ramp start",
+          "color_morning_start_fixed_time": "Morning start: fixed time",
+          "color_morning_start_sun_offset": "Morning start: sun offset",
+          "color_morning_end_type": "Morning color ramp end",
+          "color_morning_end_fixed_time": "Morning end: fixed time",
+          "color_morning_end_sun_offset": "Morning end: sun offset",
+          "color_evening_start_type": "Evening color ramp start",
+          "color_evening_start_fixed_time": "Evening start: fixed time",
+          "color_evening_start_sun_offset": "Evening start: sun offset",
+          "color_evening_end_type": "Evening color ramp end",
+          "color_evening_end_fixed_time": "Evening end: fixed time",
+          "color_evening_end_sun_offset": "Evening end: sun offset"
+        }
+      }
+    },
+    "error": {
+      "invalid_time": "A time is not valid.",
+      "times_out_of_order": "Ramp times must be in order through the day: morning start, morning end, evening start, evening end.",
+      "no_lights": "Pick at least one light.",
+      "fixed_time_required": "Pick a time for a fixed ramp time."
+    }
+  }
+}

@@ -12,16 +12,14 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 06 `devices.py`: adapters (D1–D6, D8), tolerance per scale (Matter 1–254); Q3 verified. Param 25 is set by the owner's commissioning script.
 - 07 `overrides.py`: pure per-light `OverrideEngine` (O1–O20, D2, D6–D8); owner decided O8/O10 edge cases (in spec).
 - 08 `controller.py`: `GroupController` per entry (listener, wall-clock timers, delayed store, startup expire, preload retry), P1–P4, N1, N2; e2e tests.
+- 09 Config/options flow (reload on save), entities on the lights' devices, legacy unique IDs kept (S1–S5).
 
 ## Next
 
-### 09 Config flow, migration, entities (S1–S5)
-Options edit without re-creating; existing three groups load; entity IDs from S3 preserved.
-Entities call `entry.runtime_data` (`GroupController`): `async_clear(eid|None)` (Clear/Force Update),
-`set_overrides_disabled`, `async_set_enabled(eid, on)` (S4 switch), `target()`, `lights[eid].engine.state`.
-`GroupConfig.from_entry` reads the legacy keys in `const.py`; color ramp times are read only from
-`color_*_time` as `resolve_color_time` specs — map the legacy `color_*_type/fixed_time/sun_event/sun_offset`
-keys there (S2). Options change → reload the entry. Test plugin still 0.13.375 (HA 2026.10.4); bump when a 2026.11 release exists.
-
 ### 10 Deploy and verify on the real house
 Copy to `/Volumes/config`, owner restarts, watch one evening ramp. Then retire `kasa_smart_dim`.
+On first load each entry deletes registry entities it no longer makes (legacy per-light `light`,
+test-cycle buttons, global brightness sensor); check nothing else referenced them. New per-light
+`switch.<light>_circadian_control`. The dashboard's color card points at a nonexistent
+`sensor.circadian_brightness_graph_01ke23pmqr…` (pre-existing); the real one is
+`sensor.circadian_color_temp_graph_01m21y9sftkhfxj43wy9sc20gw`. Test plugin still 0.13.375.

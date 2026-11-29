@@ -43,3 +43,24 @@ DEFAULTS = {
 
 STORE_VERSION = 1
 SAVE_DELAY = 2  # seconds (P2)
+
+# Config flow form fields for one color ramp time; they are folded into `color_<p>_time` (S2).
+COLOR_TIME_PREFIXES = ("morning_start", "morning_end", "evening_start", "evening_end")
+COLOR_TIME_SYNC = "sync"
+COLOR_TIME_FIXED = "fixed"
+COLOR_TIME_SUNRISE = "sunrise"
+COLOR_TIME_SUNSET = "sunset"
+
+# Entity unique-ID suffixes (S3: unchanged from the legacy integration).
+UID_OVERRIDE = "override_sensor"
+UID_TARGET = "target_brightness"
+UID_MODE = "circadian_mode"
+UID_CLEAR = "clear_override"
+UID_FORCE = "force_update"
+UID_CONTROL = "circadian_control"  # new (S4)
+UID_CLEAR_ALL = "clear_override_all"
+UID_FORCE_ALL = "force_update_all"
+UID_DISABLE = "disable_manual_overrides"
+UID_BRIGHTNESS_GRAPH = "circadian_brightness_graph"
+UID_COLOR_GRAPH = "circadian_color_temp_graph"
+PLATFORMS = ("binary_sensor", "button", "sensor", "switch")
