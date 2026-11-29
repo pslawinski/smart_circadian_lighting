@@ -1,0 +1,420 @@
+"""HA wiring for one group: listeners, timers, persistence (P1–P4, N1, N2).
+
+Feeds each light's `OverrideEngine` with state reports and timer ticks and runs the commands it
+returns through the light's adapter. Entities (step 09) call the public methods here.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_MODE,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_EFFECT,
+    LightEntityFeature,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_ON
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import const as c
+from .devices import PRELOAD_MIN_INTERVAL, LightAdapter, create_adapter, is_offline
+from .overrides import (
+    Command,
+    Hold,
+    OverrideEngine,
+    OverrideState,
+    Power,
+    Preload,
+    Report,
+    SetLevel,
+    Target,
+)
+from .schedule import (
+    COLOR_CURVE_UPDATE_SECONDS,
+    STEP_SECONDS,
+    BrightnessSchedule,
+    ColorSchedule,
+    ColorSettings,
+    CurveShape,
+    Cycle,
+    _next_after,
+    sun_times_for,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _pct(value: float) -> int:
+    """Percent to HA's 0–255 scale."""
+    return round(float(value) * 255 / 100)
+
+
+def _time(value: Any) -> time:
+    parsed = value if isinstance(value, time) else dt_util.parse_time(str(value))
+    if parsed is None:
+        raise ValueError(f"Invalid time: {value!r}")
+    return parsed
+
+
+@dataclass(frozen=True)
+class GroupConfig:
+    lights: tuple[str, ...]
+    brightness: BrightnessSchedule
+    threshold: int  # 0–255
+    color_threshold: int  # kelvin
+    clear_times: tuple[time, time]  # O16
+    color: ColorSettings | None  # None: color disabled for the group
+
+    @classmethod
+    def from_entry(cls, entry: ConfigEntry) -> GroupConfig:
+        conf: Mapping[str, Any] = {**c.DEFAULTS, **entry.data, **entry.options}
+        cycle = Cycle(
+            *(
+                _time(conf[k])
+                for k in (
+                    c.CONF_MORNING_START_TIME,
+                    c.CONF_MORNING_END_TIME,
+                    c.CONF_EVENING_START_TIME,
+                    c.CONF_EVENING_END_TIME,
+                )
+            )
+        )
+        color = None
+        if conf[c.CONF_COLOR_TEMP_ENABLED]:
+            color = ColorSettings(
+                night_kelvin=int(conf[c.CONF_NIGHT_COLOR_TEMP_KELVIN]),
+                sun_kelvin=int(conf[c.CONF_SUNRISE_SUNSET_COLOR_TEMP_KELVIN]),
+                midday_kelvin=int(conf[c.CONF_MIDDAY_COLOR_TEMP_KELVIN]),
+                curve=CurveShape(conf[c.CONF_COLOR_CURVE_TYPE]),
+                morning_start=conf.get(c.CONF_COLOR_MORNING_START_TIME) or "sync",
+                morning_end=conf.get(c.CONF_COLOR_MORNING_END_TIME) or "sync",
+                evening_start=conf.get(c.CONF_COLOR_EVENING_START_TIME) or "sync",
+                evening_end=conf.get(c.CONF_COLOR_EVENING_END_TIME) or "sync",
+            )
+        return cls(
+            lights=tuple(conf.get(c.CONF_LIGHTS) or ()),
+            brightness=BrightnessSchedule(
+                cycle, _pct(conf[c.CONF_DAY_BRIGHTNESS]), _pct(conf[c.CONF_NIGHT_BRIGHTNESS])
+            ),
+            threshold=_pct(conf[c.CONF_MANUAL_OVERRIDE_THRESHOLD]),
+            color_threshold=int(conf[c.CONF_COLOR_TEMP_MANUAL_OVERRIDE_THRESHOLD]),
+            clear_times=(
+                _time(conf[c.CONF_MORNING_OVERRIDE_CLEAR_TIME]),
+                _time(conf[c.CONF_EVENING_OVERRIDE_CLEAR_TIME]),
+            ),
+            color=color,
+        )
+
+
+def report_from(state: State | None) -> Report:
+    """A light entity's state as the engine sees it (O3: the reported value is judged)."""
+    if is_offline(state):
+        return Report(Power.OFFLINE)
+    assert state is not None
+    if state.state != STATE_ON:
+        return Report(Power.OFF)
+    a = state.attributes
+    return Report(
+        Power.ON,
+        brightness=a.get(ATTR_BRIGHTNESS),
+        kelvin=a.get(ATTR_COLOR_TEMP_KELVIN),
+        color_mode=a.get(ATTR_COLOR_MODE),
+        effect=a.get(ATTR_EFFECT),
+    )
+
+
+def last_before(now: datetime, times: tuple[time, ...]) -> datetime:
+    """Most recent wall-clock occurrence of any of `times` at or before `now` (O16, P4)."""
+    tz = now.tzinfo
+    best: datetime | None = None
+    for day in (now.date() - timedelta(days=1), now.date()):
+        for t in times:
+            at = datetime.combine(day, t, tzinfo=tz)
+            if at <= now and (best is None or at > best):
+                best = at
+    assert best is not None
+    return best
+
+
+def _dt(value: str | None) -> datetime | None:
+    return dt_util.parse_datetime(value) if value else None
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+class Light:
+    """One light in a group: its adapter, engine and per-light switch (S4)."""
+
+    def __init__(self, entity_id: str, adapter: LightAdapter, engine: OverrideEngine) -> None:
+        self.entity_id = entity_id
+        self.adapter = adapter
+        self.engine = engine
+        self.enabled = True  # Circadian Control switch (S4)
+        self.cancel_retry: Callable[[], None] | None = None
+
+    def dump(self) -> dict[str, Any]:
+        st = self.engine.state
+        return {
+            "hold": st.hold,
+            "held": st.held,
+            "hold_since": _iso(st.hold_since),
+            "color_since": _iso(st.color_since),
+            "commanded": st.commanded,
+            "commanded_kelvin": st.commanded_kelvin,
+            "preloaded": self.adapter.preloaded,
+            "enabled": self.enabled,
+        }
+
+    def restore(self, data: Mapping[str, Any]) -> None:
+        self.engine.state = OverrideState(
+            hold=Hold(data["hold"]) if data.get("hold") else None,
+            held=data.get("held"),
+            hold_since=_dt(data.get("hold_since")),
+            color_since=_dt(data.get("color_since")),
+            commanded=data.get("commanded"),
+            commanded_kelvin=data.get("commanded_kelvin"),
+        )
+        self.adapter.preloaded = data.get("preloaded")
+        self.enabled = data.get("enabled", True)
+
+
+class GroupController:
+    """Runtime for one config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.config = GroupConfig.from_entry(entry)
+        self.lights: dict[str, Light] = {}
+        self.overrides_disabled = False  # O18 group switch
+        self._store: Store[dict[str, Any]] = Store(
+            hass, c.STORE_VERSION, f"{c.DOMAIN}.{entry.entry_id}"
+        )
+        self._color_day: tuple[date, ColorSchedule | None] | None = None
+        self._next_clear: datetime | None = None
+        self._unsubs: list[Callable[[], None]] = []
+        self._cancel_tick: Callable[[], None] | None = None
+
+    # --- lifecycle ------------------------------------------------------------------------
+
+    async def async_start(self) -> None:
+        saved = await self._store.async_load() or {}
+        self.overrides_disabled = bool(saved.get("overrides_disabled", False))
+        saved_lights = saved.get("lights", {})
+        cfg = self.config
+        for eid in cfg.lights:
+            adapter = create_adapter(self.hass, eid, clock=lambda: dt_util.utcnow().timestamp())
+            engine = OverrideEngine(
+                tolerance=adapter.tolerance,
+                threshold=cfg.threshold,
+                color_threshold=cfg.color_threshold,
+                supports_preload=adapter.supports_preload,
+                disabled=self.overrides_disabled,
+            )
+            light = self.lights[eid] = Light(eid, adapter, engine)
+            if eid in saved_lights:
+                light.restore(saved_lights[eid])
+        if set(saved_lights) - set(self.lights):
+            self._save()  # P3: removed lights' state is dropped
+
+        now = dt_util.now()
+        cutoff = last_before(now, cfg.clear_times)  # P4
+        for light in self.lights.values():
+            if not light.enabled:
+                continue
+            report, target = self._inputs(light, now)
+            cmds = light.engine.on_report(now, report, target)
+            cmds += light.engine.expire(cutoff, now, report, target)
+            await self._run(light, cmds)
+        self._save()
+
+        if self.lights:
+            self._unsubs.append(
+                async_track_state_change_event(self.hass, list(self.lights), self._on_state)
+            )
+        self._next_clear = _next_after(now, list(cfg.clear_times))
+        self._schedule_tick(now)
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        if self._cancel_tick:
+            self._cancel_tick()
+            self._cancel_tick = None
+        for light in self.lights.values():
+            if light.cancel_retry:
+                light.cancel_retry()
+                light.cancel_retry = None
+        await self._store.async_save(self._dump())
+
+    # --- public (entities) ----------------------------------------------------------------
+
+    async def async_clear(self, entity_id: str | None = None) -> None:
+        """O17 Clear Override / Force Update (one light, or the whole group)."""
+        now = dt_util.now()
+        for light in self._select(entity_id):
+            if light.enabled:
+                report, target = self._inputs(light, now)
+                await self._run(light, light.engine.clear(now, report, target))
+        self._save()
+
+    def set_overrides_disabled(self, disabled: bool) -> None:
+        """O18 group switch."""
+        self.overrides_disabled = disabled
+        for light in self.lights.values():
+            light.engine.disabled = disabled
+        self._save()
+
+    async def async_set_enabled(self, entity_id: str, enabled: bool) -> None:
+        """S4 Circadian Control switch."""
+        light = self.lights[entity_id]
+        if light.enabled == enabled:
+            return
+        light.enabled = enabled
+        if enabled:
+            now = dt_util.now()
+            report, target = self._inputs(light, now)
+            await self._run(light, light.engine.resume(now, report, target))
+        self._save()
+
+    def target(self, now: datetime | None = None) -> Target:
+        """The group's target now (B4: step target during ramps)."""
+        now = now or dt_util.now()
+        t = now.time()
+        bs = self.config.brightness
+        period = bs.period_at(t)
+        brightness = bs.step_target(t) if period.is_ramp else bs.brightness_at(t)
+        kelvin = None
+        cs = self._color_schedule(now)
+        if cs is not None:
+            kelvin = cs.step_target(t) if cs.period_at(t).is_ramp else cs.kelvin_at(t)
+        return Target(period, brightness, kelvin)
+
+    # --- inputs ---------------------------------------------------------------------------
+
+    def _select(self, entity_id: str | None) -> list[Light]:
+        return list(self.lights.values()) if entity_id is None else [self.lights[entity_id]]
+
+    def _color_schedule(self, now: datetime) -> ColorSchedule | None:
+        """C7: resolved once per local day against that day's sun times."""
+        if self.config.color is None:
+            return None
+        day = now.date()
+        if self._color_day is None or self._color_day[0] != day:
+            sun = sun_times_for(self.hass, day)  # None on polar days: owner decision, no color
+            cs = self.config.color.for_day(self.config.brightness.cycle, sun) if sun else None
+            self._color_day = (day, cs)
+        return self._color_day[1]
+
+    def _inputs(self, light: Light, now: datetime) -> tuple[Report, Target]:
+        state = self.hass.states.get(light.entity_id)
+        if state is not None:
+            features = state.attributes.get(ATTR_SUPPORTED_FEATURES) or 0
+            light.engine.supports_transition = bool(features & LightEntityFeature.TRANSITION)
+        return report_from(state), self.target(now)
+
+    @callback
+    def _on_state(self, event: Event[EventStateChangedData]) -> None:
+        light = self.lights.get(event.data["entity_id"])
+        if light is None or not light.enabled:
+            return
+        now = dt_util.now()
+        report, target = self._inputs(light, now)
+        cmds = light.engine.on_report(now, report, target)
+        _LOGGER.debug("%s reported %s -> %s", light.entity_id, report, cmds)
+        self._save()
+        if cmds:
+            self.entry.async_create_background_task(
+                self.hass, self._run(light, cmds), f"{c.DOMAIN} {light.entity_id}"
+            )
+
+    # --- timers (N2: wall-clock points in time) -------------------------------------------
+
+    def _schedule_tick(self, now: datetime) -> None:
+        t = now.time()
+        bs = self.config.brightness
+        cands = [bs.next_boundary(now), _next_after(now, [time(0, 0)])]  # midnight: C7
+        if self._next_clear is not None:
+            cands.append(self._next_clear)
+        ramp = bs.period_at(t).is_ramp
+        cs = self._color_schedule(now)
+        if cs is not None:
+            cands.append(cs.next_boundary(now))
+            ramp = ramp or cs.period_at(t).is_ramp
+            if cs.in_sun_curve(t):
+                cands.append(now + timedelta(seconds=COLOR_CURVE_UPDATE_SECONDS))  # C8
+        if ramp:
+            cands.append(now + timedelta(seconds=STEP_SECONDS))  # B4
+        self._cancel_tick = async_track_point_in_time(self.hass, self._async_tick, min(cands))
+
+    async def _async_tick(self, _fired: datetime) -> None:
+        self._cancel_tick = None
+        now = dt_util.now()
+        cutoff = None
+        if self._next_clear is not None and now >= self._next_clear:
+            cutoff = self._next_clear
+            self._next_clear = _next_after(now, list(self.config.clear_times))
+        for light in self.lights.values():
+            if not light.enabled:
+                continue
+            report, target = self._inputs(light, now)
+            cmds: list[Command] = []
+            if cutoff is not None:
+                cmds += light.engine.expire(cutoff, now, report, target)  # O16
+            cmds += light.engine.on_tick(now, report, target)
+            await self._run(light, cmds)
+        self._save()
+        self._schedule_tick(now)
+
+    def _schedule_preload_retry(self, light: Light) -> None:
+        """D3: a preload skipped by the rate limit is retried once the limit allows."""
+        if light.cancel_retry is not None:
+            return
+
+        async def retry(_fired: datetime) -> None:
+            light.cancel_retry = None
+            now = dt_util.now()
+            report, target = self._inputs(light, now)
+            if light.enabled and report.power is Power.OFF:
+                await self._run(light, light.engine.on_tick(now, report, target))
+                self._save()
+
+        at = dt_util.now() + timedelta(seconds=PRELOAD_MIN_INTERVAL + 1)
+        light.cancel_retry = async_track_point_in_time(self.hass, retry, at)
+
+    # --- output ---------------------------------------------------------------------------
+
+    async def _run(self, light: Light, cmds: list[Command]) -> None:
+        for cmd in cmds:
+            try:
+                if isinstance(cmd, SetLevel):
+                    await light.adapter.async_set_level(cmd.brightness, cmd.kelvin, cmd.transition)
+                elif isinstance(cmd, Preload):
+                    written = await light.adapter.async_preload(cmd.brightness)
+                    if not written and light.adapter.preload_pending(cmd.brightness):
+                        self._schedule_preload_retry(light)
+            except Exception:
+                _LOGGER.warning("%s: %s failed", light.entity_id, cmd, exc_info=True)
+
+    def _dump(self) -> dict[str, Any]:
+        return {
+            "overrides_disabled": self.overrides_disabled,
+            "lights": {eid: light.dump() for eid, light in self.lights.items()},
+        }
+
+    def _save(self) -> None:
+        """P2: one delayed write of the whole group's in-memory state."""
+        self._store.async_delay_save(self._dump, c.SAVE_DELAY)

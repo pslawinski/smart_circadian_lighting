@@ -121,6 +121,21 @@ class LightAdapter:
     def tolerance(self) -> int:
         return self.scale.tolerance
 
+    @property
+    def preloaded(self) -> int | None:
+        """Last preload written, native scale (P1: persisted)."""
+        return self._preloaded
+
+    @preloaded.setter
+    def preloaded(self, native: int | None) -> None:
+        self._preloaded = native
+
+    def preload_pending(self, brightness: int) -> bool:
+        """True if a preload of `brightness` would change the native value (D3 retry)."""
+        if not self.supports_preload:
+            return False
+        return max(self.scale.native_min, self.scale.to_native(brightness)) != self._preloaded
+
     def matches(self, reported: int, commanded: int) -> bool:
         """O1 / D7: a reported brightness within tolerance of the commanded one is ours."""
         return abs(reported - commanded) <= self.tolerance

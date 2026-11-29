@@ -217,6 +217,16 @@ class OverrideEngine:
             return []
         return self._resync(now, report, target, brightness=brightness, color=color)
 
+    def resume(self, now: datetime, report: Report, target: Target) -> list[Command]:
+        """S4: circadian control turned back on. An on light is treated as a turn-on (D2)."""
+        self._power = report.power
+        self._period = None
+        if report.power is Power.ON:
+            return self._turned_on(now, report, target)
+        if report.power is Power.OFF:
+            return self._preload(target)
+        return []
+
     # --- transitions ----------------------------------------------------------------------
 
     def _turned_off(self) -> None:

@@ -11,25 +11,17 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 05 `schedule.py`: pure brightness/color schedule (B1–B5, C1–C8), June example tested.
 - 06 `devices.py`: adapters (D1–D6, D8), tolerance per scale (Matter 1–254); Q3 verified. Param 25 is set by the owner's commissioning script.
 - 07 `overrides.py`: pure per-light `OverrideEngine` (O1–O20, D2, D6–D8); owner decided O8/O10 edge cases (in spec).
+- 08 `controller.py`: `GroupController` per entry (listener, wall-clock timers, delayed store, startup expire, preload retry), P1–P4, N1, N2; e2e tests.
 
 ## Next
 
-### 08 HA wiring and persistence (P1–P4, N1, N2)
-Entities, timers, state listener, store. End-to-end tests through the real state machine.
-One `OverrideEngine` per light (tolerance from the adapter, threshold % → 0–255). Feed it
-`on_report` (state changes → `Report`), `on_tick` (every timer, with the current `Report`),
-`clear` (button/Force Update), `expire(cutoff)` (clear times, and at startup with the last one);
-pass `Target(period, step_target during ramps else brightness_at, kelvin or None)`. Run returned
-`SetLevel`/`Preload` via `adapter.async_set_level` (brightness may be None) / `async_preload`.
-Persist `engine.state` (`OverrideState`). Set `engine.disabled` from the O18 switch. A preload
-skipped by the rate limit at the last tick before a steady period needs one retry timer.
-Use `schedule.py`: brightness is 0–255; build `ColorSettings(...).for_day(cycle, sun_times_for(hass, day))`
-daily (C7); `sun_times_for` returns None on polar days; left unhandled by owner decision (never polar at the house). Timers: `next_boundary`, 60 s
-`step_target` in ramps, 5 min while `in_sun_curve`.
-Test plugin is 0.13.375 (pins HA 2026.10.4); bump in `pyproject.toml` once a 2026.11 release exists.
-
 ### 09 Config flow, migration, entities (S1–S5)
 Options edit without re-creating; existing three groups load; entity IDs from S3 preserved.
+Entities call `entry.runtime_data` (`GroupController`): `async_clear(eid|None)` (Clear/Force Update),
+`set_overrides_disabled`, `async_set_enabled(eid, on)` (S4 switch), `target()`, `lights[eid].engine.state`.
+`GroupConfig.from_entry` reads the legacy keys in `const.py`; color ramp times are read only from
+`color_*_time` as `resolve_color_time` specs — map the legacy `color_*_type/fixed_time/sun_event/sun_offset`
+keys there (S2). Options change → reload the entry. Test plugin still 0.13.375 (HA 2026.10.4); bump when a 2026.11 release exists.
 
 ### 10 Deploy and verify on the real house
 Copy to `/Volumes/config`, owner restarts, watch one evening ramp. Then retire `kasa_smart_dim`.
