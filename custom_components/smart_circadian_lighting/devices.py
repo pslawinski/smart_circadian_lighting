@@ -224,7 +224,12 @@ class ZoozAdapter(LightAdapter):
 
 
 class KasaAdapter(LightAdapter):
-    """D4: Kasa HS220 through HA's TP-Link integration."""
+    """D4: Kasa HS220 through HA's TP-Link integration.
+
+    Every level write, on or off, uses `smartlife.iot.dimmer set_brightness`, which never
+    changes the switch's power state. HA's `light.turn_on` is never used: it powers the light
+    on, and with a transition it sends `set_dimmer_transition`, which also turns it on.
+    """
 
     scale = KASA_SCALE
     supports_preload = True
@@ -233,16 +238,37 @@ class KasaAdapter(LightAdapter):
         super().__init__(hass, entity_id, **kw)
         self._config_entry_id = config_entry_id
 
+    async def async_set_level(
+        self, brightness: int | None, kelvin: int | None = None, transition: float = 0
+    ) -> bool:
+        """Set an on dimmer's level without touching power (no color, no transition)."""
+        if brightness is None:
+            return False
+        state = self._state()
+        if is_offline(state) or state.state != STATE_ON:
+            return False
+        native = max(self.scale.native_min, self.scale.to_native(brightness))
+        reported = state.attributes.get(ATTR_BRIGHTNESS)
+        if reported is not None and self.scale.to_native(reported) == native:
+            return False
+        await self._async_set_brightness(native)
+        return True
+
     async def _async_write_preload(self, native: int) -> None:
+        await self._async_set_brightness(native)
+
+    async def _async_set_brightness(self, native: int) -> None:
         entry = self.hass.config_entries.async_get_entry(self._config_entry_id)
         if entry is None:
             raise RuntimeError(f"TP-Link entry for {self.entity_id} is gone")
         args = {"brightness": native}
-        device = getattr(getattr(entry, "runtime_data", None), "parent_coordinator", None)
-        device = getattr(device, "device", None)
+        coordinator = getattr(getattr(entry, "runtime_data", None), "parent_coordinator", None)
+        device = getattr(coordinator, "device", None)
         query = getattr(device, "_query_helper", None)
         if query is not None:
             await query("smartlife.iot.dimmer", "set_brightness", args)
+            if hasattr(coordinator, "async_request_refresh"):
+                await coordinator.async_request_refresh()
             return
         _LOGGER.debug("TP-Link device connection unavailable; using legacy Kasa command")
         await async_kasa_legacy_send(
@@ -291,6 +317,9 @@ def create_adapter(hass: HomeAssistant, entity_id: str, **kw) -> LightAdapter:
         and entry.config_entry_id is not None
     ):
         return KasaAdapter(hass, entity_id, entry.config_entry_id, **kw)
+    if entry.platform == "kasa_smart_dim":
+        # Its entities set level with `set_brightness` only (never power) on a 1-100 scale.
+        return LightAdapter(hass, entity_id, scale=KASA_SCALE, **kw)
     if entry.platform == "matter":
         return LightAdapter(hass, entity_id, scale=MATTER_SCALE, **kw)
     return LightAdapter(hass, entity_id, **kw)

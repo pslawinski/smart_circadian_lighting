@@ -301,6 +301,43 @@ async def test_kasa_preload_falls_back_to_legacy_command(hass, monkeypatch):
     assert sent == [("10.0.0.5", {"smartlife.iot.dimmer": {"set_brightness": {"brightness": 100}}})]
 
 
+async def test_kasa_on_level_uses_set_brightness_never_turn_on(hass):
+    """D4, D8: an on HS220's level goes through set_brightness; light.turn_on is never called.
+
+    HA's turn_on with a transition sends set_dimmer_transition, which powers the switch on, so a
+    stale "on" state would turn an off light back on.
+    """
+    calls = async_mock_service(hass, "light", "turn_on")
+    device = FakeKasaDevice()
+    kasa_entry(hass, device)
+    hass.states.async_set("light.hs220", STATE_ON, {"brightness": 255})
+    adapter = create_adapter(hass, "light.hs220")
+    assert await adapter.async_set_level(128, kelvin=2700, transition=60)
+    assert device.queries == [("smartlife.iot.dimmer", "set_brightness", {"brightness": 50})]
+    assert calls == []
+
+
+async def test_kasa_on_level_noop_when_native_matches_and_none_while_off(hass):
+    """D2, D8: same native level sends nothing; an off HS220 gets no level command."""
+    device = FakeKasaDevice()
+    kasa_entry(hass, device)
+    adapter = create_adapter(hass, "light.hs220")
+    hass.states.async_set("light.hs220", STATE_ON, {"brightness": KASA_SCALE.to_ha(50)})
+    assert not await adapter.async_set_level(KASA_SCALE.to_ha(50))
+    assert not await adapter.async_set_level(None, kelvin=2700)
+    hass.states.async_set("light.hs220", STATE_OFF)
+    assert not await adapter.async_set_level(200)
+    assert device.queries == []
+
+
+async def test_kasa_smart_dim_entities_use_kasa_scale(hass):
+    """D5: kasa_smart_dim entities (HS220 1-100 scale) get Kasa tolerance, no preload."""
+    register(hass, "kasa_smart_dim", "TP-Link", "HS220", "light.off_dim")
+    adapter = create_adapter(hass, "light.off_dim")
+    assert type(adapter) is LightAdapter
+    assert adapter.scale == KASA_SCALE and not adapter.supports_preload
+
+
 async def test_kasa_legacy_protocol_round_trip(monkeypatch):
     """D4: the fallback speaks the length-prefixed autokey-XOR protocol on port 9999."""
     reply = devices._kasa_xor(b'{"smartlife.iot.dimmer":{"set_brightness":{"err_code":0}}}')
