@@ -23,3 +23,7 @@ test-cycle buttons, global brightness sensor); check nothing else referenced the
 `switch.<light>_circadian_control`. The dashboard's color card points at a nonexistent
 `sensor.circadian_brightness_graph_01ke23pmqr…` (pre-existing); the real one is
 `sensor.circadian_color_temp_graph_01m21y9sftkhfxj43wy9sc20gw`. Test plugin still 0.13.375.
+Found 2026-12-03: ramp steps turned off HS220s back on (`set_dimmer_transition` powers on). Fixed
+on branch `fix/kasa-set-brightness-never-power-on` (D4 owner decision); the live house still
+uses `kasa_smart_dim` entities, patched locally to never send a transition. Retiring it moves
+the first group to the real `tplink` entities.

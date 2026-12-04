@@ -156,6 +156,9 @@ Each light is handled by an adapter chosen from the entity's platform and device
   `smartlife.iot.dimmer` / `set_brightness` command through TP-Link's existing device
   connection (from the entity's config entry). While off, this changes the level without turning
   it on; while on it changes the live level, which is why D8 limits preload to off.
+  Owner decision (2026-12-03): an on HS220's level is also set with this command, never
+  `light.turn_on`, and with no fade. HA's turn_on with a transition sends `set_dimmer_transition`,
+  which powers the switch on, so a stale "on" state turned off lights back on.
   Uses TP-Link's real on/off state. No separate polling or discovery. Fallback if the private
   method disappears: send the legacy Kasa command to the host stored in the TP-Link entry.
 - D5 Tolerance is computed from the light's native scale (Z-Wave 0–99, Kasa 1–100, Matter 1–254, other bulbs 0–255)
