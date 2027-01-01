@@ -13,7 +13,7 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 07 `overrides.py`: pure per-light `OverrideEngine` (O1–O20, D2, D6–D8); owner decided O8/O10 edge cases (in spec).
 - 08 `controller.py`: `GroupController` per entry (listener, wall-clock timers, delayed store, startup expire, preload retry), P1–P4, N1, N2; e2e tests.
 - 09 Config/options flow (reload on save), entities on the lights' devices, legacy unique IDs kept (S1–S5).
-- 11 Reliability (branch `fix/reliability`): lost commands (D9), bulb color range (C9), HS220 preload (D4), expired-while-offline (D7), instant switch after restart (B1). Simulated lights only.
+- 11 Reliability: lost commands (D9), bulb color range (C9), HS220 preload (D4), expired-while-offline (D7), instant switch after restart (B1). Simulated lights only.
 - 11b Owner decisions of 2026-12-31: chosen turn-on level (D2), reconnect at another level (D7), night changes reset at the clear time (O9/O16), dimmed lights join the morning ramp (O10). To check on hardware: what ZEN77s and the Matter bulbs report while turning on.
 
 ## Next
@@ -33,7 +33,10 @@ The rewrite has been live since 2026-12-03 (1.0.1). Steps 11 and 11b were copied
 2026-12-31 and loaded on 2027-01-01. Found that day: a bulb that had stopped reporting got a false
 color override. Owner decision: only solid colors and effects are color overrides (O19); frozen
 brightness is covered by O2 (`tests/test_frozen_lights.py`). All of it is release
-1.1.0 (the owner creates the release after the merge to main). Previous version and
+1.1.0, merged to main 2027-01-01; the owner creates the release after one real evening ramp.
+A simulated evening with the live groups and fake lights showed no false overrides. Known, minor:
+if a ramp's last command is lost without an error, the light stays 2-3 % off until the next
+command. Previous version and
 saved state: `/Volumes/config/scl_backup_2026-12-31` (delete once a few evenings went well).
 
 ### 12 YAML config
