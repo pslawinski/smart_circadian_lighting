@@ -131,6 +131,11 @@ class LightAdapter:
     def preloaded(self, native: int | None) -> None:
         self._preloaded = native
 
+    @property
+    def preload_level(self) -> int | None:
+        """The level (0-255) the light comes on at by itself, if preloaded (D2)."""
+        return None if self._preloaded is None else self.scale.to_ha(self._preloaded)
+
     def preload_pending(self, brightness: int) -> bool:
         """True if a preload of `brightness` would change the native value (D3 retry)."""
         if not self.supports_preload:

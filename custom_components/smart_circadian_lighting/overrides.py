@@ -90,6 +90,8 @@ class OverrideState:
     color_since: datetime | None = None  # color override (O19)
     commanded: int | None = None  # last brightness sent (O1, D7)
     commanded_kelvin: int | None = None
+    last_level: int | None = None  # last reported brightness (D2, D7)
+    manual_since: datetime | None = None  # a level chosen at night or at turn-on (O9, D2)
 
 
 @dataclass
@@ -134,6 +136,10 @@ class OverrideEngine:
     # D7: overrides cleared while the light was offline; it goes to target when it is back.
     _due_brightness: bool = False
     _due_color: bool = False
+    preload_level: int | None = None  # what a preloaded switch comes on at (D2)
+    settling: bool = False  # on at an unfamiliar level; `settle` decides (D2)
+    _came_on_from: int | None = None  # its level before it was turned off (D2)
+    _off_before: bool = False  # was off when it went offline (D7)
 
     # --- inputs ---------------------------------------------------------------------------
 
@@ -188,22 +194,31 @@ class OverrideEngine:
         """A state change of the light entity."""
         prev, self._power = self._power, report.power
         if report.power is Power.OFFLINE:
+            if prev is not Power.OFFLINE:
+                self._off_before = prev is Power.OFF
+            self.settling = False
             return []  # D6: no commands, override state unchanged
         if report.power is Power.OFF:
             self._turned_off()
             return self._preload(target)
+        last = self.state.last_level
+        if report.brightness is not None:
+            self.state.last_level = report.brightness
         if prev is Power.OFF:
-            return self._turned_on(now, report, target)
+            return self._turned_on(now, report, target, last)
         if prev is Power.OFFLINE:
-            return self._reconnected(now, report, target)
+            return self._reconnected(now, report, target, last)
         self._judge_color(now, report, target)
+        if self.settling:
+            # On its way up, or already at a level it would have come on at plainly (D2).
+            return self.settle(now, report, target) if self._plain(report, target) else []
         self._judge_brightness(now, report, target.period, target)
         return []
 
     def on_tick(self, now: datetime, report: Report, target: Target) -> list[Command]:
         """A timer: ramp step (B4), period boundary (B5) or color update (C8)."""
         prev_period, self._period = self._period, target.period
-        if report.power is Power.OFFLINE:
+        if report.power is Power.OFFLINE or self.settling:
             return []
         if target.period.is_ramp:
             direction: Period | None = target.period
@@ -228,7 +243,9 @@ class OverrideEngine:
             # after O14 the light is at the held level, which the person chose: not a change.
             self._judge_color(now, report, target)
             if not caught_up:
-                self._judge_brightness(now, report, direction, target)
+                joining = boundary and direction is Period.MORNING and target.period.is_ramp
+                self._judge_brightness(now, report, direction, target, joining=joining)
+                st.manual_since = None  # judged: a hold or the ramp takes over
             if st.hold is None and not self._is_commanded(target.brightness):
                 brightness = target.brightness
         elif boundary and st.hold is None and self._ours(now, report.brightness):
@@ -237,6 +254,8 @@ class OverrideEngine:
             brightness = target.brightness
         else:
             self._judge_color(now, report, target)
+            if boundary:  # left alone by an instant switch into the night
+                self._judge_brightness(now, report, target.period, target)
         kelvin = None
         if (
             target.kelvin is not None
@@ -263,6 +282,8 @@ class OverrideEngine:
         """O16: clear overrides that started before `cutoff` (clear time, or at startup)."""
         st = self.state
         brightness = st.hold is not None and st.hold_since is not None and st.hold_since < cutoff
+        if st.manual_since is not None and st.manual_since < cutoff:
+            brightness = True  # O9, D2
         color = st.color_since is not None and st.color_since < cutoff
         if brightness:
             self._release()
@@ -277,10 +298,25 @@ class OverrideEngine:
         self._power = report.power
         self._period = target.period
         if report.power is Power.ON:
-            return self._turned_on(now, report, target)
+            self.state.last_level = report.brightness
+            return self._resync(now, report, target, brightness=True, color=True)
         if report.power is Power.OFF:
             return self._preload(target)
         return []
+
+    def settle(self, now: datetime, report: Report, target: Target) -> list[Command]:
+        """D2: the level a light was turned on at has held still: chosen, or a plain turn-on?"""
+        if not self.settling:
+            return []
+        self.settling = False
+        if report.power is not Power.ON:
+            return []
+        if not self._plain(report, target):
+            self._judge_brightness(now, report, target.period, target)
+            if not target.period.is_ramp:
+                self.state.manual_since = now
+                return []
+        return self._resync(now, report, target, brightness=True, color=False)
 
     # --- transitions ----------------------------------------------------------------------
 
@@ -291,25 +327,62 @@ class OverrideEngine:
         self._fade = self._kelvin_fade = None
         self._stuck_at = self._stuck_at_kelvin = None
         self._due_brightness = self._due_color = False
+        self.state.manual_since = None
+        self.settling = False
 
-    def _turned_on(self, now: datetime, report: Report, target: Target) -> list[Command]:
-        """D2: set to target with no fade, unless held (O12 survives off/on)."""
-        return self._resync(now, report, target, brightness=True, color=True)
+    def _plain(self, report: Report, target: Target) -> bool:
+        """D2: a level the light would have come on at without anyone choosing one."""
+        st, value = self.state, report.brightness
+        if value is None or self._came_on_from is None:
+            return True
+        if abs(value - target.brightness) <= self.threshold:
+            return True
+        known = (self._came_on_from, st.commanded, self.preload_level)
+        return any(k is not None and abs(value - k) <= self.tolerance for k in known)
 
-    def _reconnected(self, now: datetime, report: Report, target: Target) -> list[Command]:
-        """D7: a level matching the last command is resynced; a differing one is judged."""
-        ours = self._due_brightness or self._ours(now, report.brightness)
-        if not self._due_color:
+    def _turned_on(
+        self, now: datetime, report: Report, target: Target, last: int | None
+    ) -> list[Command]:
+        """D2: set to target with no fade, unless held (O12 survives off/on) or chosen."""
+        self._came_on_from = last
+        if self.state.hold is None and not self.disabled and not self._plain(report, target):
+            self.settling = True
+        return self._resync(now, report, target, brightness=not self.settling, color=True)
+
+    def _reconnected(
+        self, now: datetime, report: Report, target: Target, last: int | None
+    ) -> list[Command]:
+        """D7: resync a level that is ours or that nobody chose; judge one that was there before."""
+        st, value = self.state, report.brightness
+        moved = self._off_before or (
+            last is not None and value is not None and abs(value - last) > self.tolerance
+        )
+        self._off_before = False
+        ours = self._due_brightness or self._ours(now, value) or (moved and st.hold is None)
+        if not self._due_color and not moved:
             self._judge_color(now, report, target)
         self._due_brightness = self._due_color = False
-        if not ours:
+        if moved and st.hold is not None:
+            if st.hold is Hold.SOFT and st.held and not self._near(value, st.held):
+                kelvin = target.kelvin if st.color_since is None else None
+                return [self._send(now, report, st.held, kelvin, 0)]
+        elif not ours:
             self._judge_brightness(now, report, target.period, target)
         return self._resync(now, report, target, brightness=ours, color=True)
 
     # --- judging --------------------------------------------------------------------------
 
+    def _near(self, value: int | None, level: int) -> bool:
+        return value is not None and abs(value - level) <= self.tolerance
+
     def _judge_brightness(
-        self, now: datetime, report: Report, direction: Period, target: Target
+        self,
+        now: datetime,
+        report: Report,
+        direction: Period,
+        target: Target,
+        *,
+        joining: bool = False,
     ) -> None:
         st, value = self.state, report.brightness
         if value is None or st.hold is Hold.HARD:
@@ -320,11 +393,19 @@ class OverrideEngine:
             if not direction.is_ramp:
                 st.held, st.hold_since = value, now  # refining a hold in a steady period
                 return
-        elif not direction.is_ramp or self._ours(now, value):
-            return  # O9 / O1, O2
+        elif self._ours(now, value):
+            return  # O1, O2
+        elif not direction.is_ramp:
+            if self._near(value, target.brightness):
+                st.manual_since = None
+            elif direction is Period.NIGHT and not self.disabled and st.manual_since is None:
+                st.manual_since = now  # O9: left alone until the clear time
+            return
         if self.disabled:
             return  # O18
         match judge(value, target.brightness, direction, self.threshold):  # O5–O8
+            case Verdict.HARD if joining:
+                self._release()  # O10: dimmed at night, joins the morning ramp
             case Verdict.HARD:
                 st.hold, st.held, st.hold_since = Hold.HARD, None, now
             case Verdict.SOFT:
@@ -419,6 +500,8 @@ class OverrideEngine:
             start = report.brightness if report.brightness is not None else st.commanded
             self._fade = _Fade(start if start is not None else brightness, brightness, until)
             st.commanded = brightness
+            st.manual_since = None
+            self.settling = False
         if kelvin is not None:
             start = report.kelvin if report.kelvin is not None else st.commanded_kelvin
             self._kelvin_fade = _Fade(start if start is not None else kelvin, kelvin, until)

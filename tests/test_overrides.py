@@ -354,14 +354,24 @@ def test_d7_reconnect_matching_resyncs():
     assert e.state.hold is None
 
 
-def test_d7_reconnect_differing_is_judged():
-    """D7: a differing level is judged by O5–O10 (ramp: judged; steady: left alone)."""
+def test_d7_reconnect_at_another_level_goes_to_target():
+    """D7: a level the light did not have before it went offline is nobody's choice."""
     e = engine()
     e.on_tick(at(0), on(200), Target(EVENING, 200))
+    e.on_report(at(1), OFFLINE, Target(EVENING, 199))
+    assert e.on_report(at(9), on(90), Target(EVENING, 180)) == [SetLevel(180, None, 0)]
+    assert e.state.hold is None
+
+
+def test_d7_reconnect_unchanged_is_judged():
+    """D7: a person's level that is still there is judged by O5–O10 (steady: left alone)."""
+    e = engine()
+    e.on_report(at(-0.5), on(90), Target(DAY, 200))
     e.on_report(at(1), OFFLINE, Target(EVENING, 199))
     assert e.on_report(at(9), on(90), Target(EVENING, 180)) == []
     assert (e.state.hold, e.state.held) == (Hold.SOFT, 90)
     s = engine()
+    s.on_report(at(0), on(90), Target(DAY, 200))
     s.on_report(at(1), OFFLINE, Target(DAY, 200))
     assert s.on_report(at(9), on(90), Target(DAY, 200)) == []
     assert s.state.hold is None
@@ -388,8 +398,8 @@ def test_d2_turn_on_sets_target_with_color():
     """D2: turn-on sets brightness and color to target with no fade."""
     e = engine()
     e.on_report(at(0), OFF, Target(EVENING, 199, 3000))
-    assert e.on_report(at(1), on(255, 6500), Target(EVENING, 190, 2900)) == [SetLevel(190, 2900, 0)]
-    assert e.on_report(at(1.1), on(255, 6500), Target(EVENING, 190, 2900)) == []  # late, ours
+    assert e.on_report(at(1), on(200, 6500), Target(EVENING, 190, 2900)) == [SetLevel(190, 2900, 0)]
+    assert e.on_report(at(1.1), on(200, 6500), Target(EVENING, 190, 2900)) == []  # late, ours
 
 
 def test_steady_soft_hold_follows_person():

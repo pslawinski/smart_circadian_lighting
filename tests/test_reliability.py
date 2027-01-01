@@ -273,16 +273,16 @@ async def test_failed_instant_switch_is_retried(hass, freezer, lights, hass_stor
 
 async def test_lost_command_is_forgotten_once_a_person_takes_over(hass, freezer, lights):
     """D9, O10: after a person's change, the old level is their choice if they pick it again."""
-    freezer.move_to(local(10, 23, 0))
+    freezer.move_to(local(11, 3, 0))
     set_bulb(hass, STATE_OFF)
     ctl = await setup(hass)
     lights.errors[BULB] = RuntimeError("no answer")
     set_bulb(hass, brightness=255)
     await hass.async_block_till_done()
     del lights.errors[BULB]
-    freezer.move_to(local(10, 23, 0, 20))
+    freezer.move_to(local(11, 3, 0, 20))
     set_bulb(hass, brightness=120)
-    await advance(hass, freezer, local(10, 23, 5))
+    await advance(hass, freezer, local(11, 3, 5))
     set_bulb(hass, brightness=255)
     await advance(hass, freezer, local(11, 5, 15))
     assert ctl.lights[BULB].engine.state.hold == "soft"

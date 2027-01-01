@@ -114,10 +114,13 @@ the light entity while it is on and online.
   just moves the held level.
 
 ### During a steady period
-- O9 Manual changes are left alone (B5 means nothing overwrites them).
+- O9 Manual changes are left alone (B5 means nothing overwrites them). One made at night is
+  remembered and undone at the next clear time (O16; owner, 2026-12-31).
 - O10 At ramp start, a light's current level is judged against the ramp start target by O5/O6.
   Example: dimmed to 25 % at 17:00 → evening ramp starts at 19:30 → soft hold at 25 %.
   Brightened at 23:00 → morning ramp starts → soft hold.
+  Exception (owner, 2026-12-31): a light below the morning ramp's start level joins the ramp
+  instead of becoming a hard override. Dimming it during the ramp is still O5.
   A zero-length ramp is not judged: a light still at the last command gets the new level,
   anything else is left alone (owner, step 07).
 
@@ -134,6 +137,7 @@ the light entity while it is on and online.
 - O15 Hard override clears when the light is turned off.
 - O16 All overrides clear at the next clear time. Two clear times per group (defaults 08:00 and
   02:00). An override older than the most recent clear time is expired (also checked at startup).
+  The same goes for a night change (O9) and a chosen turn-on level (D2).
 - O17 Clear Override button (per light and per group) clears immediately and sets the light to
   its target with no fade. Force Update does the same.
 - O18 Group switch "Disable manual overrides": when on, no new overrides are detected.
@@ -152,6 +156,12 @@ Each light is handled by an adapter chosen from the entity's platform and device
 - D1 **Bulbs** (any light without preload: Matter, TP-Link KL125, template, others): no preload.
 - D2 **Turn-on**: when a light turns on and is not held or overridden, set it to its target with
   no fade (brightness, plus color for color bulbs without a color override). For preloaded switches this is a no-op if the reported level already matches.
+  Exception (owner, 2026-12-31): a light turned on **at a chosen level** keeps it until it is
+  turned off or the next clear time (O16); during a ramp the level is judged by O5–O7. A level is
+  chosen if it is not the level the light had before, the last command, the preload, or within the
+  threshold of the target, and it has held still for 3 s (lights may report levels on the way up).
+  Choosing exactly one of those levels looks like a plain turn-on and goes to target.
+  So does a light's first turn-on in a group, when its level before is not known yet.
 - D3 **Z-Wave Zooz ZEN77 and ZEN72** (allowlisted by manufacturer + model): preload via config parameter 18
   (1–99). Written only when the device-scale value changes, at most once per minute per light.
   Other Z-Wave models get no parameter writes unless added to the allowlist.
@@ -170,9 +180,12 @@ Each light is handled by an adapter chosen from the entity's platform and device
   as the worst round-trip error to and from HA's 0–255 scale, not hard-coded.
 - D6 Unavailable/unknown: the light is offline. Offline lights get no commands; override state
   is unchanged.
-- D7 On reconnect: a level matching the last command (O1) is not an override (covers bulbs that
-  restore after power loss); the light is resynced to target unless held or overridden. A
-  differing level is judged by O5–O10. If an override was cleared while the light was offline
+- D7 On reconnect: a level matching the last command (O1) is not an override; the light is
+  resynced to target unless held or overridden. A light that comes back at another level than it
+  last reported, or on after it was off, goes to target too (owner, 2026-12-31: a bulb's power-up
+  level is nobody's choice; a change made while offline is lost). If it had a soft hold it gets the
+  held level back; a hard override is left alone. A light that comes back unchanged at a level that
+  isn't ours is judged by O5–O10. If an override was cleared while the light was offline
   (O16, O17), the light goes to target whatever level it reports.
 - D8 Lights that are off get no `light.turn_on` commands (no ramp steps, no color updates).
   Preload is written only while the light is off: immediately when it turns off, then as the
@@ -189,8 +202,8 @@ Each light is handled by an adapter chosen from the entity's platform and device
 ## 7. Persistence
 
 - P1 Saved per group, per light: override kind (none/soft/hard), held level, color override,
-  override timestamp, last commanded brightness/color, last preload value, circadian-active
-  flag. Per group: the Disable Manual Overrides switch.
+  override timestamp, last commanded brightness/color, last reported brightness, time of an
+  unjudged manual level (O9, D2), last preload value, circadian-active flag. Per group: the Disable Manual Overrides switch.
 - P2 Saves are in-memory first and written with a short delay. Concurrent lights cannot overwrite
   each other.
 - P3 Removing a light from a group deletes its saved state.

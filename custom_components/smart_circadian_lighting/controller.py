@@ -60,6 +60,7 @@ COMMAND_TIMEOUT = 20  # seconds (D9)
 MAX_PARALLEL = 4  # lights commanded at once per group; the rest wait (G10)
 RETRY_FIRST = 30  # seconds until a lost command is retried, doubled each time (D9)
 RETRY_MAX = 900
+SETTLE_SECONDS = 3  # a turn-on level must hold still this long to count as chosen (D2)
 
 
 def _pct(value: float) -> int:
@@ -177,6 +178,7 @@ class Light:
         self.enabled = True  # Circadian Control switch (S4)
         self.cancel_retry: Callable[[], None] | None = None  # preload (D3)
         self.cancel_resend: Callable[[], None] | None = None  # lost command (D9)
+        self.cancel_settle: Callable[[], None] | None = None  # chosen level? (D2)
         self.failures = 0  # commands lost in a row
         self.lock = asyncio.Lock()  # one command at a time, in order
 
@@ -189,6 +191,8 @@ class Light:
             "color_since": _iso(st.color_since),
             "commanded": st.commanded,
             "commanded_kelvin": st.commanded_kelvin,
+            "last_level": st.last_level,
+            "manual_since": _iso(st.manual_since),
             "preloaded": self.adapter.preloaded,
             "enabled": self.enabled,
         }
@@ -201,6 +205,8 @@ class Light:
             color_since=_dt(data.get("color_since")),
             commanded=data.get("commanded"),
             commanded_kelvin=data.get("commanded_kelvin"),
+            last_level=data.get("last_level"),
+            manual_since=_dt(data.get("manual_since")),
         )
         self.adapter.preloaded = data.get("preloaded")
         self.enabled = data.get("enabled", True)
@@ -284,6 +290,7 @@ class GroupController:
                 light.cancel_retry()
                 light.cancel_retry = None
             self._cancel_resend(light)
+            self._cancel_settle(light)
         await self._store.async_save(self._dump())
 
     # --- public (entities) ----------------------------------------------------------------
@@ -360,6 +367,7 @@ class GroupController:
     def _inputs(self, light: Light, now: datetime) -> tuple[Report, Target]:
         state = self.hass.states.get(light.entity_id)
         target = self.target(now)
+        light.engine.preload_level = light.adapter.preload_level
         if state is not None:
             features = state.attributes.get(ATTR_SUPPORTED_FEATURES) or 0
             light.engine.supports_transition = bool(features & LightEntityFeature.TRANSITION)
@@ -375,15 +383,17 @@ class GroupController:
         light = self.lights.get(event.data["entity_id"])
         if light is None:
             return
-        new = event.data["new_state"]
-        if light.adapter.preload_is_level and new is not None and new.state == STATE_ON:
+        now = dt_util.now()
+        report, target = self._inputs(light, now)
+        if light.adapter.preload_is_level and report.power is Power.ON:
             light.adapter.preloaded = None  # D4
         if not light.enabled:
             return
-        now = dt_util.now()
-        report, target = self._inputs(light, now)
         cmds = light.engine.on_report(now, report, target)
         _LOGGER.debug("%s reported %s -> %s", light.entity_id, report, cmds)
+        self._cancel_settle(light)
+        if light.engine.settling:
+            self._schedule_settle(light, now)
         self._save()
         if cmds:
             self._background(self._run(light, cmds), light.entity_id)
@@ -450,6 +460,28 @@ class GroupController:
 
         at = dt_util.now() + timedelta(seconds=PRELOAD_MIN_INTERVAL + 1)
         light.cancel_retry = async_track_point_in_time(self.hass, retry, at)
+
+    def _schedule_settle(self, light: Light, now: datetime) -> None:
+        """D2: decide on an unfamiliar turn-on level once it has held still."""
+
+        @callback
+        def settle(_fired: datetime) -> None:
+            light.cancel_settle = None
+            if not light.enabled:
+                return
+            now = dt_util.now()
+            report, target = self._inputs(light, now)
+            cmds = light.engine.settle(now, report, target)
+            self._background(self._run(light, cmds), light.entity_id)
+            self._save()
+
+        at = now + timedelta(seconds=SETTLE_SECONDS)
+        light.cancel_settle = async_track_point_in_time(self.hass, settle, at)
+
+    def _cancel_settle(self, light: Light) -> None:
+        if light.cancel_settle is not None:
+            light.cancel_settle()
+            light.cancel_settle = None
 
     def _schedule_resend(self, light: Light) -> None:
         """D9: try a lost command again, less and less often while the light keeps failing."""
