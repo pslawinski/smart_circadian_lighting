@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2027-01-01
+
+### Changed
+- A light turned on at a chosen level keeps it until it is turned off or the next clear time. A
+  plain turn-on still goes to the scheduled level.
+- A light that comes back from an outage at a different level goes to the scheduled level, or back
+  to its held level if it had a manual override.
+- A level set by hand at night, after the evening ramp, resets at the next clear time.
+- A light dimmed below night level joins the morning ramp instead of being held out of it.
+
+### Fixed
+- Commands that fail or get no answer are retried, and no longer look like a manual change.
+- One unresponsive light no longer holds up the rest of its group or stops the group's schedule.
+- Bulbs that cannot reach the night color temperature no longer get a false color override.
+- Overrides that expire while a light is offline are cleared when it comes back.
+- Reloading the integration during a ramp no longer leaves the old schedule running.
+
 ## [0.1.0] - 2025-11-21
 
 ### Added
