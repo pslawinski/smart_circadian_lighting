@@ -126,8 +126,63 @@ class OverrideEngine:
     _period: Period | None = None
     _fade: _Fade | None = None
     _kelvin_fade: _Fade | None = None
+    # D9: what the light last accepted, and the level/color a lost command left it at.
+    _confirmed: int | None = None
+    _confirmed_kelvin: int | None = None
+    _stuck_at: int | None = None
+    _stuck_at_kelvin: int | None = None
+    # D7: overrides cleared while the light was offline; it goes to target when it is back.
+    _due_brightness: bool = False
+    _due_color: bool = False
 
     # --- inputs ---------------------------------------------------------------------------
+
+    def start(self, period: Period) -> None:
+        """Begin in `period` with the restored state (B1: the next boundary is seen as one)."""
+        self._period = period
+        self._confirmed = self.state.commanded
+        self._confirmed_kelvin = self.state.commanded_kelvin
+
+    def limit_kelvin(self, low: int, high: int) -> None:
+        """C9: judge against what the bulb can do, also for a command saved before C9."""
+        st = self.state
+        if st.commanded_kelvin is not None:
+            st.commanded_kelvin = min(max(st.commanded_kelvin, low), high)
+        if self._confirmed_kelvin is not None:
+            self._confirmed_kelvin = min(max(self._confirmed_kelvin, low), high)
+
+    def delivered(self, cmd: SetLevel) -> None:
+        """D9: the light accepted `cmd`."""
+        st = self.state
+        if cmd.brightness is not None:
+            self._confirmed = cmd.brightness
+            if st.commanded == cmd.brightness:
+                self._stuck_at = None
+        if cmd.kelvin is not None:
+            self._confirmed_kelvin = cmd.kelvin
+            if st.commanded_kelvin == cmd.kelvin:
+                self._stuck_at_kelvin = None
+
+    def lost(self, cmd: SetLevel) -> None:
+        """D9: `cmd` failed. Forget it, unless a newer command has replaced it."""
+        st = self.state
+        if cmd.brightness is not None and st.commanded == cmd.brightness:
+            self._stuck_at = self._fade.start if self._fade else None
+            st.commanded = self._confirmed
+        if cmd.kelvin is not None and st.commanded_kelvin == cmd.kelvin:
+            self._stuck_at_kelvin = self._kelvin_fade.start if self._kelvin_fade else None
+            st.commanded_kelvin = self._confirmed_kelvin
+
+    def retry(self, now: datetime, report: Report, target: Target) -> list[Command]:
+        """D9: send the target again after a lost command, unless a person changed the light."""
+        if report.power is not Power.ON:
+            return []  # turn-on (D2) or reconnect (D7) brings it to target
+        self._judge_color(now, report, target)
+        brightness = self._stuck_at is not None and self._ours(now, report.brightness)
+        color = self._stuck_at_kelvin is not None
+        if not brightness:
+            self._stuck_at = None  # a person took over; their next change is judged as usual
+        return self._resync(now, report, target, brightness=brightness, color=color)
 
     def on_report(self, now: datetime, report: Report, target: Target) -> list[Command]:
         """A state change of the light entity."""
@@ -220,7 +275,7 @@ class OverrideEngine:
     def resume(self, now: datetime, report: Report, target: Target) -> list[Command]:
         """S4: circadian control turned back on. An on light is treated as a turn-on (D2)."""
         self._power = report.power
-        self._period = None
+        self._period = target.period
         if report.power is Power.ON:
             return self._turned_on(now, report, target)
         if report.power is Power.OFF:
@@ -234,6 +289,8 @@ class OverrideEngine:
             self._release()  # O15 (O11: back to schedule on next turn-on)
         self.state.color_since = None  # O20
         self._fade = self._kelvin_fade = None
+        self._stuck_at = self._stuck_at_kelvin = None
+        self._due_brightness = self._due_color = False
 
     def _turned_on(self, now: datetime, report: Report, target: Target) -> list[Command]:
         """D2: set to target with no fade, unless held (O12 survives off/on)."""
@@ -241,8 +298,10 @@ class OverrideEngine:
 
     def _reconnected(self, now: datetime, report: Report, target: Target) -> list[Command]:
         """D7: a level matching the last command is resynced; a differing one is judged."""
-        ours = self._ours(now, report.brightness)
-        self._judge_color(now, report, target)
+        ours = self._due_brightness or self._ours(now, report.brightness)
+        if not self._due_color:
+            self._judge_color(now, report, target)
+        self._due_brightness = self._due_color = False
         if not ours:
             self._judge_brightness(now, report, target.period, target)
         return self._resync(now, report, target, brightness=ours, color=True)
@@ -288,11 +347,21 @@ class OverrideEngine:
             return
         if self._kelvin_fade and self._kelvin_fade.covers(k, self.color_threshold, now):
             return
+        stuck = self._stuck_at_kelvin
+        if stuck is not None and abs(k - stuck) <= self.color_threshold:
+            return  # D9
         st.color_since = now
 
     def _ours(self, now: datetime, value: int | None) -> bool:
-        """O1, O2: within tolerance of the last command, or inside a running fade."""
-        if value is None or self.state.commanded is None:
+        """O1, O2: within tolerance of the last command, or inside a running fade.
+
+        D9: so is the level a lost command should have changed.
+        """
+        if value is None:
+            return False
+        if self._stuck_at is not None and abs(value - self._stuck_at) <= self.tolerance:
+            return True
+        if self.state.commanded is None:
             return False
         if abs(value - self.state.commanded) <= self.tolerance:
             return True
@@ -324,6 +393,8 @@ class OverrideEngine:
     ) -> list[Command]:
         """Send the target with no fade (D2, D7, O16, O17), respecting holds (O11–O13)."""
         if report.power is Power.OFFLINE:
+            self._due_brightness |= brightness
+            self._due_color |= color
             return []
         if report.power is Power.OFF:
             return self._preload(target)

@@ -101,6 +101,7 @@ class LightAdapter:
 
     scale = BULB_SCALE
     supports_preload = False
+    preload_is_level = False  # the preload shares the live level, so being on overwrites it
 
     def __init__(
         self,
@@ -233,6 +234,7 @@ class KasaAdapter(LightAdapter):
 
     scale = KASA_SCALE
     supports_preload = True
+    preload_is_level = True
 
     def __init__(self, hass: HomeAssistant, entity_id: str, config_entry_id: str, **kw) -> None:
         super().__init__(hass, entity_id, **kw)

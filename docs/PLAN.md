@@ -13,6 +13,7 @@ Spec: `docs/SPEC.md`. Legacy code: branch `legacy`.
 - 07 `overrides.py`: pure per-light `OverrideEngine` (O1–O20, D2, D6–D8); owner decided O8/O10 edge cases (in spec).
 - 08 `controller.py`: `GroupController` per entry (listener, wall-clock timers, delayed store, startup expire, preload retry), P1–P4, N1, N2; e2e tests.
 - 09 Config/options flow (reload on save), entities on the lights' devices, legacy unique IDs kept (S1–S5).
+- 11 Reliability (branch `fix/reliability`): lost commands (D9), bulb color range (C9), HS220 preload (D4), expired-while-offline (D7), instant switch after restart (B1). Simulated lights only.
 
 ## Next
 
@@ -27,3 +28,15 @@ Found 2026-12-03: ramp steps turned off HS220s back on (`set_dimmer_transition` 
 on branch `fix/kasa-set-brightness-never-power-on` (D4 owner decision); the live house still
 uses `kasa_smart_dim` entities, patched locally to never send a transition. Retiring it moves
 the first group to the real `tplink` entities.
+The rewrite has been live since 2026-12-03 (1.0.1); step 11 is not deployed yet.
+
+### 12 YAML config
+Owner idea (2026-12-31): config in YAML, so agents can edit it and it survives changes. The loader
+should also reject what the config flow accepts today: the same light in two groups, unknown
+entity IDs, and color times that fall out of order on some days of the year (sun-relative).
+
+### Open spec questions (owner)
+- D2: a light turned on at a chosen level (voice, scene, paddle) is sent straight to target.
+- D7: a bulb that powers up at 100 % after an outage stays there in a steady period.
+- O9/O16: brightening just before the evening ramp ends resets at 02:00; just after, it doesn't.
+- O5/O10: dimming below night level blocks the morning ramp until 08:00.

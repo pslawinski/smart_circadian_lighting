@@ -6,9 +6,10 @@ returns through the light's adapter. Entities (step 09) call the public methods 
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -17,6 +18,8 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
+    ATTR_MAX_COLOR_TEMP_KELVIN,
+    ATTR_MIN_COLOR_TEMP_KELVIN,
     LightEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -25,6 +28,7 @@ from homeassistant.core import Event, EventStateChangedData, HomeAssistant, Stat
 from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.async_ import create_eager_task
 
 from . import const as c
 from .devices import PRELOAD_MIN_INTERVAL, LightAdapter, create_adapter, is_offline
@@ -36,7 +40,6 @@ from .overrides import (
     Power,
     Preload,
     Report,
-    SetLevel,
     Target,
 )
 from .schedule import (
@@ -52,6 +55,11 @@ from .schedule import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+COMMAND_TIMEOUT = 20  # seconds (D9)
+MAX_PARALLEL = 4  # lights commanded at once per group; the rest wait (G10)
+RETRY_FIRST = 30  # seconds until a lost command is retried, doubled each time (D9)
+RETRY_MAX = 900
 
 
 def _pct(value: float) -> int:
@@ -167,7 +175,10 @@ class Light:
         self.adapter = adapter
         self.engine = engine
         self.enabled = True  # Circadian Control switch (S4)
-        self.cancel_retry: Callable[[], None] | None = None
+        self.cancel_retry: Callable[[], None] | None = None  # preload (D3)
+        self.cancel_resend: Callable[[], None] | None = None  # lost command (D9)
+        self.failures = 0  # commands lost in a row
+        self.lock = asyncio.Lock()  # one command at a time, in order
 
     def dump(self) -> dict[str, Any]:
         st = self.engine.state
@@ -212,6 +223,8 @@ class GroupController:
         self._unsubs: list[Callable[[], None]] = []
         self._cancel_tick: Callable[[], None] | None = None
         self._listeners: list[Callable[[], None]] = []
+        self._slots = asyncio.Semaphore(MAX_PARALLEL)
+        self._stopped = False
 
     # --- lifecycle ------------------------------------------------------------------------
 
@@ -232,18 +245,22 @@ class GroupController:
             light = self.lights[eid] = Light(eid, adapter, engine)
             if eid in saved_lights:
                 light.restore(saved_lights[eid])
+            if adapter.preload_is_level:
+                adapter.preloaded = None  # D4: it may have been on since
         if set(saved_lights) - set(self.lights):
             self._save()  # P3: removed lights' state is dropped
 
         now = dt_util.now()
         cutoff = last_before(now, cfg.clear_times)  # P4
+        todo: list[tuple[Light, list[Command]]] = []
         for light in self.lights.values():
+            light.engine.start(self.target(now).period)
             if not light.enabled:
                 continue
             report, target = self._inputs(light, now)
             cmds = light.engine.on_report(now, report, target)
             cmds += light.engine.expire(cutoff, now, report, target)
-            await self._run(light, cmds)
+            todo.append((light, cmds))
         self._save()
 
         if self.lights:
@@ -252,8 +269,10 @@ class GroupController:
             )
         self._next_clear = _next_after(now, list(cfg.clear_times))
         self._schedule_tick(now)
+        self._background(self._run_all(todo), "start")
 
     async def async_stop(self) -> None:
+        self._stopped = True
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -264,6 +283,7 @@ class GroupController:
             if light.cancel_retry:
                 light.cancel_retry()
                 light.cancel_retry = None
+            self._cancel_resend(light)
         await self._store.async_save(self._dump())
 
     # --- public (entities) ----------------------------------------------------------------
@@ -277,11 +297,13 @@ class GroupController:
     async def async_clear(self, entity_id: str | None = None) -> None:
         """O17 Clear Override / Force Update (one light, or the whole group)."""
         now = dt_util.now()
+        todo = []
         for light in self._select(entity_id):
             if light.enabled:
                 report, target = self._inputs(light, now)
-                await self._run(light, light.engine.clear(now, report, target))
+                todo.append((light, light.engine.clear(now, report, target)))
         self._save()
+        await self._run_all(todo)
 
     def set_overrides_disabled(self, disabled: bool) -> None:
         """O18 group switch."""
@@ -337,15 +359,26 @@ class GroupController:
 
     def _inputs(self, light: Light, now: datetime) -> tuple[Report, Target]:
         state = self.hass.states.get(light.entity_id)
+        target = self.target(now)
         if state is not None:
             features = state.attributes.get(ATTR_SUPPORTED_FEATURES) or 0
             light.engine.supports_transition = bool(features & LightEntityFeature.TRANSITION)
-        return report_from(state), self.target(now)
+            low = state.attributes.get(ATTR_MIN_COLOR_TEMP_KELVIN)
+            high = state.attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN)
+            if target.kelvin is not None and low and high:  # C9
+                target = replace(target, kelvin=min(max(target.kelvin, low), high))
+                light.engine.limit_kelvin(low, high)
+        return report_from(state), target
 
     @callback
     def _on_state(self, event: Event[EventStateChangedData]) -> None:
         light = self.lights.get(event.data["entity_id"])
-        if light is None or not light.enabled:
+        if light is None:
+            return
+        new = event.data["new_state"]
+        if light.adapter.preload_is_level and new is not None and new.state == STATE_ON:
+            light.adapter.preloaded = None  # D4
+        if not light.enabled:
             return
         now = dt_util.now()
         report, target = self._inputs(light, now)
@@ -353,9 +386,7 @@ class GroupController:
         _LOGGER.debug("%s reported %s -> %s", light.entity_id, report, cmds)
         self._save()
         if cmds:
-            self.entry.async_create_background_task(
-                self.hass, self._run(light, cmds), f"{c.DOMAIN} {light.entity_id}"
-            )
+            self._background(self._run(light, cmds), light.entity_id)
 
     # --- timers (N2: wall-clock points in time) -------------------------------------------
 
@@ -376,28 +407,37 @@ class GroupController:
             cands.append(now + timedelta(seconds=STEP_SECONDS))  # B4
         self._cancel_tick = async_track_point_in_time(self.hass, self._async_tick, min(cands))
 
-    async def _async_tick(self, _fired: datetime) -> None:
+    @callback
+    def _async_tick(self, _fired: datetime) -> None:
+        """Re-arm first (D9): nothing a light does may stop the group's timer."""
         self._cancel_tick = None
         now = dt_util.now()
         cutoff = None
         if self._next_clear is not None and now >= self._next_clear:
             cutoff = self._next_clear
             self._next_clear = _next_after(now, list(self.config.clear_times))
-        for light in self.lights.values():
-            if not light.enabled:
-                continue
-            report, target = self._inputs(light, now)
-            cmds: list[Command] = []
-            if cutoff is not None:
-                cmds += light.engine.expire(cutoff, now, report, target)  # O16
-            cmds += light.engine.on_tick(now, report, target)
-            await self._run(light, cmds)
-        self._save()
         self._schedule_tick(now)
+        self._background(self._tick_lights(cutoff), "tick")
+
+    async def _tick_lights(self, cutoff: datetime | None) -> None:
+        async def step(light: Light) -> None:
+            async with self._slots:
+                if self._stopped or not light.enabled:
+                    return
+                now = dt_util.now()  # judged when its turn comes, right before sending (O4)
+                report, target = self._inputs(light, now)
+                cmds: list[Command] = []
+                if cutoff is not None:
+                    cmds += light.engine.expire(cutoff, now, report, target)  # O16
+                cmds += light.engine.on_tick(now, report, target)
+                await self._run(light, cmds)
+
+        await asyncio.gather(*(create_eager_task(step(x)) for x in self.lights.values()))
+        self._save()
 
     def _schedule_preload_retry(self, light: Light) -> None:
         """D3: a preload skipped by the rate limit is retried once the limit allows."""
-        if light.cancel_retry is not None:
+        if light.cancel_retry is not None or self._stopped:
             return
 
         async def retry(_fired: datetime) -> None:
@@ -411,19 +451,82 @@ class GroupController:
         at = dt_util.now() + timedelta(seconds=PRELOAD_MIN_INTERVAL + 1)
         light.cancel_retry = async_track_point_in_time(self.hass, retry, at)
 
+    def _schedule_resend(self, light: Light) -> None:
+        """D9: try a lost command again, less and less often while the light keeps failing."""
+        self._cancel_resend(light)
+        if self._stopped:
+            return
+
+        @callback
+        def resend(_fired: datetime) -> None:
+            light.cancel_resend = None
+            if not light.enabled:
+                return
+            now = dt_util.now()
+            report, target = self._inputs(light, now)
+            cmds = light.engine.retry(now, report, target)
+            self._background(self._run(light, cmds), light.entity_id)
+            self._save()
+
+        delay = min(RETRY_FIRST * 2 ** min(light.failures - 1, 10), RETRY_MAX)
+        at = dt_util.now() + timedelta(seconds=delay)
+        light.cancel_resend = async_track_point_in_time(self.hass, resend, at)
+
+    def _cancel_resend(self, light: Light) -> None:
+        if light.cancel_resend is not None:
+            light.cancel_resend()
+            light.cancel_resend = None
+
     # --- output ---------------------------------------------------------------------------
 
+    def _background(self, work: Coroutine[Any, Any, None], name: str) -> None:
+        """Run `work` without blocking the caller; HA cancels it when the entry unloads."""
+        self.entry.async_create_background_task(self.hass, work, f"{c.DOMAIN} {name}")
+
+    async def _run_all(self, todo: list[tuple[Light, list[Command]]]) -> None:
+        async def one(light: Light, cmds: list[Command]) -> None:
+            async with self._slots:
+                await self._run(light, cmds)
+
+        await asyncio.gather(*(create_eager_task(one(*item)) for item in todo))
+
     async def _run(self, light: Light, cmds: list[Command]) -> None:
-        for cmd in cmds:
-            try:
-                if isinstance(cmd, SetLevel):
-                    await light.adapter.async_set_level(cmd.brightness, cmd.kelvin, cmd.transition)
-                elif isinstance(cmd, Preload):
-                    written = await light.adapter.async_preload(cmd.brightness)
-                    if not written and light.adapter.preload_pending(cmd.brightness):
-                        self._schedule_preload_retry(light)
-            except Exception:
-                _LOGGER.warning("%s: %s failed", light.entity_id, cmd, exc_info=True)
+        async with light.lock:
+            for cmd in cmds:
+                try:
+                    async with asyncio.timeout(COMMAND_TIMEOUT):
+                        await self._send(light, cmd)
+                except asyncio.CancelledError as err:
+                    # Ours (unload), or the device library dropping a command in flight (D9)?
+                    task = asyncio.current_task()
+                    if task is not None and task.cancelling():
+                        raise
+                    self._failed(light, cmd, err)
+                except Exception as err:
+                    self._failed(light, cmd, err)
+
+    async def _send(self, light: Light, cmd: Command) -> None:
+        if isinstance(cmd, Preload):
+            written = await light.adapter.async_preload(cmd.brightness)
+            if not written and light.adapter.preload_pending(cmd.brightness):
+                self._schedule_preload_retry(light)
+            return
+        await light.adapter.async_set_level(cmd.brightness, cmd.kelvin, cmd.transition)
+        light.engine.delivered(cmd)
+        light.failures = 0
+        self._cancel_resend(light)
+
+    def _failed(self, light: Light, cmd: Command, err: BaseException) -> None:
+        """D9: a command was lost. Warn about the first one only (N3)."""
+        if isinstance(cmd, Preload):
+            _LOGGER.debug("%s: %s lost: %r", light.entity_id, cmd, err)
+            self._schedule_preload_retry(light)
+            return
+        light.failures += 1
+        level = logging.WARNING if light.failures == 1 else logging.DEBUG
+        _LOGGER.log(level, "%s: %s failed, will retry: %r", light.entity_id, cmd, err)
+        light.engine.lost(cmd)
+        self._schedule_resend(light)
 
     def _dump(self) -> dict[str, Any]:
         return {

@@ -76,6 +76,9 @@ Two clocks: the brightness ramps drive the warm/cool transitions; the sun drives
 - C8 Color is updated every 5 minutes during the day curve, color-only (no brightness in the
   command, so B5 holds). During color ramps it rides along with brightness steps.
 
+- C9 The color asked of a bulb is kept within the range the bulb reports. (A 1800 K night on a
+  bulb that stops at 2500 K was read back as a color override.)
+
 Worked example (34.8° N, June: sunrise 05:35, solar noon 12:50, sunset 20:05; ramps
 05:15–06:00 and 19:30–21:00): 06:00 → 2700 K, rises to 5000 K at 12:50, falls to 2700 K at
 19:30, evening ramp to 1800 K by 21:00. (The legacy code held 2700 K all day here.)
@@ -161,16 +164,27 @@ Each light is handled by an adapter chosen from the entity's platform and device
   which powers the switch on, so a stale "on" state turned off lights back on.
   Uses TP-Link's real on/off state. No separate polling or discovery. Fallback if the private
   method disappears: send the legacy Kasa command to the host stored in the TP-Link entry.
+  The preload and the live level are the same setting, so any time spent on makes the last
+  preload stale: it is written again at turn-off (and after a restart) even if unchanged.
 - D5 Tolerance is computed from the light's native scale (Z-Wave 0–99, Kasa 1–100, Matter 1–254, other bulbs 0–255)
   as the worst round-trip error to and from HA's 0–255 scale, not hard-coded.
 - D6 Unavailable/unknown: the light is offline. Offline lights get no commands; override state
   is unchanged.
 - D7 On reconnect: a level matching the last command (O1) is not an override (covers bulbs that
   restore after power loss); the light is resynced to target unless held or overridden. A
-  differing level is judged by O5–O10.
+  differing level is judged by O5–O10. If an override was cleared while the light was offline
+  (O16, O17), the light goes to target whatever level it reports.
 - D8 Lights that are off get no `light.turn_on` commands (no ramp steps, no color updates).
   Preload is written only while the light is off: immediately when it turns off, then as the
   target changes (subject to D3's rate limit).
+- D9 Lost commands. A command that fails, is cancelled, or gets no answer in 20 s is lost:
+  - It never stops the group's timer, and other lights carry on (4 at a time per group).
+  - It does not count as the last command (O1), and the level it left the light at is not an
+    override.
+  - It is retried after 30 s, doubling up to 15 min, until the light answers. The retry sends
+    the current target, and nothing if a person has changed the light since.
+  - The first loss is logged as a warning, repeats at debug level (N3).
+  - A reload cancels commands in flight.
 
 ## 7. Persistence
 
