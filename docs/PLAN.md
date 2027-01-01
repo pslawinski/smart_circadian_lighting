@@ -30,7 +30,7 @@ on branch `fix/kasa-set-brightness-never-power-on` (D4 owner decision); the live
 uses `kasa_smart_dim` entities, patched locally to never send a transition. Retiring it moves
 the first group to the real `tplink` entities.
 The rewrite has been live since 2026-12-03 (1.0.1). Steps 11 and 11b were copied to the share on
-2026-12-31 and load at the next HA restart; the manifest still says 1.0.1. Previous version and
+2026-12-31 and loaded on 2027-01-01 (HA 2026.12.4); the manifest still says 1.0.1. Previous version and
 saved state: `/Volumes/config/scl_backup_2026-12-31` (delete once a few evenings went well).
 
 ### 12 YAML config
