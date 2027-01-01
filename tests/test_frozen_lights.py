@@ -69,19 +69,22 @@ async def test_frozen_light_back_after_a_restart(hass, freezer, sent):
     assert sent[-1].data["brightness"] == 255
 
 
-async def test_color_change_after_the_light_followed_is_an_override(hass, freezer, sent):
-    """O19: once the light has followed a command, its earlier color is a person's choice."""
-    freezer.move_to(local(11, 3, 0))
-    set_bulb(hass, brightness=26, color_temp_kelvin=1801)
+async def test_party_color_stays_until_the_clear_time(hass, freezer, sent):
+    """O19, O16, B5: a solid color is left alone all evening, while another white is not."""
+    freezer.move_to(local(10, 12, 0))
+    set_bulb(hass, brightness=255, color_temp_kelvin=5000)
     ctl = await setup(hass, **COLOR)
-    await walk(hass, freezer, local(11, 5, 14), local(11, 9, 0))
-    followed = sent[-1].data["color_temp_kelvin"]
-    set_bulb(hass, brightness=255, color_temp_kelvin=followed)
+    await walk(hass, freezer, local(10, 19, 59), local(10, 20, 30))
+    set_bulb(hass, brightness=sent[-1].data["brightness"], color_temp_kelvin=6500)
     await hass.async_block_till_done()
-    await walk(hass, freezer, local(11, 9, 0), local(11, 9, 6), no_override(ctl))
-    set_bulb(hass, brightness=255, color_temp_kelvin=1801)
+    no_override(ctl)("another white")
+    set_bulb(hass, brightness=sent[-1].data["brightness"], color_mode="hs", hs_color=(0, 100))
     await hass.async_block_till_done()
-    assert ctl.lights[BULB].engine.state.color_since is not None
+    before = len(sent)
+    await walk(hass, freezer, local(10, 20, 30), local(10, 21, 35))
+    assert sent[before:] and not any("color_temp_kelvin" in c.data for c in sent[before:])
+    await advance(hass, freezer, local(11, 2, 0))
+    assert sent[-1].data["color_temp_kelvin"] == 1800
 
 
 async def test_level_change_after_the_light_followed_is_an_override(hass, freezer, sent):

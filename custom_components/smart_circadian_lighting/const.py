@@ -10,7 +10,6 @@ CONF_EVENING_END_TIME = "evening_end_time"
 CONF_NIGHT_BRIGHTNESS = "night_brightness"  # percent
 CONF_DAY_BRIGHTNESS = "day_brightness"  # percent
 CONF_MANUAL_OVERRIDE_THRESHOLD = "manual_override_threshold"  # percent
-CONF_COLOR_TEMP_MANUAL_OVERRIDE_THRESHOLD = "color_temp_manual_override_threshold"  # kelvin
 CONF_MORNING_OVERRIDE_CLEAR_TIME = "morning_override_clear_time"
 CONF_EVENING_OVERRIDE_CLEAR_TIME = "evening_override_clear_time"
 CONF_COLOR_TEMP_ENABLED = "color_temp_enabled"
@@ -31,7 +30,6 @@ DEFAULTS = {
     CONF_NIGHT_BRIGHTNESS: 10,
     CONF_DAY_BRIGHTNESS: 100,
     CONF_MANUAL_OVERRIDE_THRESHOLD: 5,
-    CONF_COLOR_TEMP_MANUAL_OVERRIDE_THRESHOLD: 300,
     CONF_MORNING_OVERRIDE_CLEAR_TIME: "08:00:00",
     CONF_EVENING_OVERRIDE_CLEAR_TIME: "02:00:00",
     CONF_COLOR_TEMP_ENABLED: False,

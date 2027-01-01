@@ -103,7 +103,6 @@ def _color_schema(conf: dict[str, Any]) -> vol.Schema:
         req(c.CONF_COLOR_CURVE_TYPE): sel.SelectSelector(
             sel.SelectSelectorConfig(options=[s.value for s in CurveShape], translation_key="curve")
         ),
-        req(c.CONF_COLOR_TEMP_MANUAL_OVERRIDE_THRESHOLD): _pct_slider(50, 1000, 10),
     }
     kinds = [c.COLOR_TIME_SYNC, c.COLOR_TIME_FIXED, c.COLOR_TIME_SUNRISE, c.COLOR_TIME_SUNSET]
     for p in c.COLOR_TIME_PREFIXES:

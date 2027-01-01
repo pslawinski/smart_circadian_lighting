@@ -32,7 +32,6 @@ Motion, presence, scenes, sun-based brightness, per-room profiles, a fast "test 
 - **Ramp**: the morning or evening transition period. **Steady**: day or night.
 - **Direction**: morning ramp goes up (brightening); evening ramp goes down (dimming).
 - **Threshold**: `manual_override_threshold` (percent), converted to the 0–255 scale.
-- **Color threshold**: per-group setting in kelvin (default 300 K) for color overrides (O19).
 - **Tolerance**: the rounding error of a light's native scale (see D5).
 - **Preload**: setting the level a switch will turn on at while it is off.
 - **Soft hold**: the light keeps the person's level until the schedule catches up.
@@ -77,7 +76,7 @@ Two clocks: the brightness ramps drive the warm/cool transitions; the sun drives
   command, so B5 holds). During color ramps it rides along with brightness steps.
 
 - C9 The color asked of a bulb is kept within the range the bulb reports. (A 1800 K night on a
-  bulb that stops at 2500 K was read back as a color override.)
+  bulb that stops at 2500 K used to be read back as a color override.)
 
 Worked example (34.8° N, June: sunrise 05:35, solar noon 12:50, sunset 20:05; ramps
 05:15–06:00 and 19:30–21:00): 06:00 → 2700 K, rises to 5000 K at 12:50, falls to 2700 K at
@@ -94,7 +93,7 @@ the light entity while it is on and online.
   change, and vice versa.
 - O2 While a fade is running, and for a 10 s grace period after it ends (late Z-Wave reports),
   a brightness between the fade's start and end (± tolerance) is ours.
-  A reading (brightness or color temperature) that has not changed since the last command was
+  A brightness reading that has not changed since the last command was
   sent is never a person's change, however long ago that was: the light has not followed, or has
   stopped reporting. Once it reports anything else, its old value counts as a change again.
 - O3 The value in the report is the value judged. The integration never replaces it with a
@@ -146,10 +145,10 @@ the light entity while it is on and online.
 - O18 Group switch "Disable manual overrides": when on, no new overrides are detected.
 
 ### Color overrides
-- O19 A bulb that switches into a color mode other than color temperature (RGB, HS, XY, effect),
-  or whose color temperature changes by more than the color threshold and isn't ours (O1) →
-  **color override**: no color commands. Brightness keeps following its own rules, sent as
-  brightness-only so the color is kept.
+- O19 A bulb that switches into a color mode other than color temperature (RGB, HS, XY) or an
+  effect → **color override**: no color commands. Brightness keeps following its own rules, sent
+  as brightness-only so the color is kept. Another color temperature is **never** an override
+  (owner, 2027-01-01: nobody picks a different white by hand); the next color update sets it back.
 - O20 Color override clears on turn-off, at clear time, or by button.
 
 ## 6. Devices

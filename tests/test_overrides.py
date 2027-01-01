@@ -82,7 +82,7 @@ def test_o1_or_bug_color_never_excuses_brightness():
     assert e.state.hold is Hold.SOFT and e.state.color_since is None
     e2 = engine()
     e2.on_tick(at(0), on(200, 3000), Target(EVENING, 200, 3000))
-    e2.on_report(at(2), on(200, 4000), Target(EVENING, 200, 3000))
+    e2.on_report(at(2), on(200, mode="hs"), Target(EVENING, 200, 3000))
     assert e2.state.hold is None and e2.state.color_since == at(2)
 
 
@@ -295,9 +295,11 @@ def test_o17_clear_button_and_force_update():
     """O17, Q4: clears every override and sets the target with no fade (preload when off)."""
     e = engine(supports_preload=True)
     e.on_tick(at(0), on(200, 3000), Target(EVENING, 200, 3000))
-    e.on_report(at(2), on(255, 6000), Target(EVENING, 195, 3000))
+    e.on_report(at(2), on(255, mode="hs"), Target(EVENING, 195, 3000))
     assert e.state.hold is Hold.HARD and e.state.color_since
-    assert e.clear(at(3), on(255, 6000), Target(EVENING, 190, 2900)) == [SetLevel(190, 2900, 0)]
+    assert e.clear(at(3), on(255, mode="hs"), Target(EVENING, 190, 2900)) == [
+        SetLevel(190, 2900, 0)
+    ]
     assert e.state.hold is None and e.state.color_since is None
     assert e.clear(at(4), OFF, Target(EVENING, 190)) == [Preload(190)]
 
@@ -320,15 +322,13 @@ def test_o19_non_ct_mode_or_effect(report):
     assert e.state.color_since == at(2)
 
 
-def test_o19_color_threshold():
-    """O19: a CT change within the color threshold (or our fade) is not an override."""
+def test_o19_another_white_is_never_an_override():
+    """O19 (owner decision): any other color temperature is overwritten by the next update."""
     e = engine()
-    e.on_tick(at(0), on(200, 4000), Target(EVENING, 200, 3000))
-    e.on_report(at(0.5), on(200, 3500), Target(EVENING, 200, 3000))  # inside our fade
-    e.on_report(at(5), on(200, 3250), Target(EVENING, 200, 3000))
+    e.on_tick(at(0), on(200, 3000), Target(EVENING, 200, 3000))
+    e.on_report(at(5), on(200, 6500), Target(EVENING, 200, 3000))
     assert e.state.color_since is None
-    e.on_report(at(6), on(200, 3400), Target(EVENING, 200, 3000))
-    assert e.state.color_since == at(6)
+    assert e.on_tick(at(6), on(200, 6500), Target(EVENING, 200, 2900)) == [SetLevel(None, 2900, 60)]
 
 
 def test_o20_color_override_clears_on_turn_off():

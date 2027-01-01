@@ -27,7 +27,6 @@ COLOR = {
     "sunrise_sunset_color_temp_kelvin": 2700,
     "midday_color_temp_kelvin": 5000,
     "color_curve_type": "cosine",
-    "color_temp_manual_override_threshold": 300,
     "color_morning_start_type": "sync",
     "color_morning_end_type": "sunrise",
     "color_morning_end_sun_offset": 45,
@@ -99,6 +98,7 @@ async def test_options_edit_applies_without_recreating(hass: HomeAssistant, call
     """Configure dialog saves options and reloads the same entry; lights added/removed add/remove
     their entities. Legacy keys in data are ignored. Rules: S1, S2."""
     legacy = {**MAIN, "lights": ["light.a"], "morning_start_brightness": 10.0,
+              "color_temp_manual_override_threshold": 300,
               "evening_end_brightness": 10.0}  # fmt: skip
     entry = MockConfigEntry(domain=DOMAIN, data=legacy, title="Smart Circadian Lighting")
     entry.add_to_hass(hass)

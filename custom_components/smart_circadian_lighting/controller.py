@@ -80,7 +80,6 @@ class GroupConfig:
     lights: tuple[str, ...]
     brightness: BrightnessSchedule
     threshold: int  # 0–255
-    color_threshold: int  # kelvin
     clear_times: tuple[time, time]  # O16
     color: ColorSettings | None  # None: color disabled for the group
 
@@ -121,7 +120,6 @@ class GroupConfig:
                 cycle, _pct(conf[c.CONF_DAY_BRIGHTNESS]), _pct(conf[c.CONF_NIGHT_BRIGHTNESS])
             ),
             threshold=_pct(conf[c.CONF_MANUAL_OVERRIDE_THRESHOLD]),
-            color_threshold=int(conf[c.CONF_COLOR_TEMP_MANUAL_OVERRIDE_THRESHOLD]),
             clear_times=(
                 _time(conf[c.CONF_MORNING_OVERRIDE_CLEAR_TIME]),
                 _time(conf[c.CONF_EVENING_OVERRIDE_CLEAR_TIME]),
@@ -194,7 +192,6 @@ class Light:
             "last_level": st.last_level,
             "manual_since": _iso(st.manual_since),
             "unmoved": st.unmoved,
-            "unmoved_kelvin": st.unmoved_kelvin,
             "preloaded": self.adapter.preloaded,
             "enabled": self.enabled,
         }
@@ -210,7 +207,6 @@ class Light:
             last_level=data.get("last_level"),
             manual_since=_dt(data.get("manual_since")),
             unmoved=data.get("unmoved"),
-            unmoved_kelvin=data.get("unmoved_kelvin"),
         )
         self.adapter.preloaded = data.get("preloaded")
         self.enabled = data.get("enabled", True)
@@ -248,7 +244,6 @@ class GroupController:
             engine = OverrideEngine(
                 tolerance=adapter.tolerance,
                 threshold=cfg.threshold,
-                color_threshold=cfg.color_threshold,
                 supports_preload=adapter.supports_preload,
                 disabled=self.overrides_disabled,
             )
@@ -379,7 +374,6 @@ class GroupController:
             high = state.attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN)
             if target.kelvin is not None and low and high:  # C9
                 target = replace(target, kelvin=min(max(target.kelvin, low), high))
-                light.engine.limit_kelvin(low, high)
         return report_from(state), target
 
     @callback

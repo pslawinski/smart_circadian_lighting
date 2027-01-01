@@ -14,10 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to its held level if it had a manual override.
 - A level set by hand at night, after the evening ramp, resets at the next clear time.
 - A light dimmed below night level joins the morning ramp instead of being held out of it.
+- Only a solid color or an effect is a color override. Another white temperature never is: the
+  next color update sets it back. The "Color override threshold" setting is gone.
 
 ### Fixed
 - A light that stops reporting, or ignores commands without an error, no longer gets a false
-  brightness or color override.
+  override.
 - Commands that fail or get no answer are retried, and no longer look like a manual change.
 - One unresponsive light no longer holds up the rest of its group or stops the group's schedule.
 - Bulbs that cannot reach the night color temperature no longer get a false color override.
