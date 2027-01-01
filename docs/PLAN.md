@@ -29,7 +29,9 @@ Found 2026-12-03: ramp steps turned off HS220s back on (`set_dimmer_transition` 
 on branch `fix/kasa-set-brightness-never-power-on` (D4 owner decision); the live house still
 uses `kasa_smart_dim` entities, patched locally to never send a transition. Retiring it moves
 the first group to the real `tplink` entities.
-The rewrite has been live since 2026-12-03 (1.0.1); step 11 is not deployed yet.
+The rewrite has been live since 2026-12-03 (1.0.1). Steps 11 and 11b were copied to the share on
+2026-12-31 and load at the next HA restart; the manifest still says 1.0.1. Previous version and
+saved state: `/Volumes/config/scl_backup_2026-12-31` (delete once a few evenings went well).
 
 ### 12 YAML config
 Owner idea (2026-12-31): config in YAML, so agents can edit it and it survives changes. The loader
