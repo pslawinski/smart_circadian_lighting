@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A light dimmed below night level joins the morning ramp instead of being held out of it.
 
 ### Fixed
+- A light that stops reporting, or ignores commands without an error, no longer gets a false
+  brightness or color override.
 - Commands that fail or get no answer are retried, and no longer look like a manual change.
 - One unresponsive light no longer holds up the rest of its group or stops the group's schedule.
 - Bulbs that cannot reach the night color temperature no longer get a false color override.

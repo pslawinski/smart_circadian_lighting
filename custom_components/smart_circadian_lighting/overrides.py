@@ -92,6 +92,9 @@ class OverrideState:
     commanded_kelvin: int | None = None
     last_level: int | None = None  # last reported brightness (D2, D7)
     manual_since: datetime | None = None  # a level chosen at night or at turn-on (O9, D2)
+    # O2: the reading when the last command was sent, until the light reports another one.
+    unmoved: int | None = None
+    unmoved_kelvin: int | None = None
 
 
 @dataclass
@@ -200,7 +203,9 @@ class OverrideEngine:
             return []  # D6: no commands, override state unchanged
         if report.power is Power.OFF:
             self._turned_off()
+            self.state.unmoved = self.state.unmoved_kelvin = None
             return self._preload(target)
+        self._moved(report)
         last = self.state.last_level
         if report.brightness is not None:
             self.state.last_level = report.brightness
@@ -372,6 +377,14 @@ class OverrideEngine:
 
     # --- judging --------------------------------------------------------------------------
 
+    def _moved(self, report: Report) -> None:
+        """O2: a light that reports another value is following, or was changed."""
+        st = self.state
+        if report.brightness is not None and report.brightness != st.unmoved:
+            st.unmoved = None
+        if report.kelvin is not None and report.kelvin != st.unmoved_kelvin:
+            st.unmoved_kelvin = None
+
     def _near(self, value: int | None, level: int) -> bool:
         return value is not None and abs(value - level) <= self.tolerance
 
@@ -426,6 +439,8 @@ class OverrideEngine:
         k = report.kelvin
         if k is None or abs(k - st.commanded_kelvin) <= self.color_threshold:
             return
+        if k == st.unmoved_kelvin:
+            return  # O2
         if self._kelvin_fade and self._kelvin_fade.covers(k, self.color_threshold, now):
             return
         stuck = self._stuck_at_kelvin
@@ -440,6 +455,8 @@ class OverrideEngine:
         """
         if value is None:
             return False
+        if value == self.state.unmoved:
+            return True
         if self._stuck_at is not None and abs(value - self._stuck_at) <= self.tolerance:
             return True
         if self.state.commanded is None:
@@ -500,10 +517,12 @@ class OverrideEngine:
             start = report.brightness if report.brightness is not None else st.commanded
             self._fade = _Fade(start if start is not None else brightness, brightness, until)
             st.commanded = brightness
+            st.unmoved = report.brightness
             st.manual_since = None
             self.settling = False
         if kelvin is not None:
             start = report.kelvin if report.kelvin is not None else st.commanded_kelvin
             self._kelvin_fade = _Fade(start if start is not None else kelvin, kelvin, until)
             st.commanded_kelvin = kelvin
+            st.unmoved_kelvin = report.kelvin
         return SetLevel(brightness, kelvin, transition)

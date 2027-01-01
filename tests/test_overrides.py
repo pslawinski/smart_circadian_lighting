@@ -193,8 +193,17 @@ def test_ramp_end_send_judges_first():
     assert e.on_tick(at(1), on(40), Target(NIGHT, 30)) == [SetLevel(30, None, 0)]
     e2 = engine()
     e2.on_tick(at(0), on(200), Target(EVENING, 40))
-    assert e2.on_tick(at(2), on(200), Target(NIGHT, 30)) == []  # fade + grace over
+    e2.on_report(at(1), on(40), Target(EVENING, 40))
+    assert e2.on_tick(at(3), on(200), Target(NIGHT, 30)) == []  # fade + grace over
     assert e2.state.hold is Hold.HARD
+
+
+def test_ramp_end_send_to_a_light_that_never_moved():
+    """B5, O2: a light still at its level from before the last command was not changed."""
+    e = engine()
+    e.on_tick(at(0), on(200), Target(EVENING, 40))
+    assert e.on_tick(at(2), on(200), Target(NIGHT, 30)) == [SetLevel(30, None, 0)]
+    assert e.state.hold is None
 
 
 def test_o11_hard_clears_at_turn_off_back_to_schedule():

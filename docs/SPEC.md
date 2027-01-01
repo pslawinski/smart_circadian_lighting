@@ -94,6 +94,9 @@ the light entity while it is on and online.
   change, and vice versa.
 - O2 While a fade is running, and for a 10 s grace period after it ends (late Z-Wave reports),
   a brightness between the fade's start and end (± tolerance) is ours.
+  A reading (brightness or color temperature) that has not changed since the last command was
+  sent is never a person's change, however long ago that was: the light has not followed, or has
+  stopped reporting. Once it reports anything else, its old value counts as a change again.
 - O3 The value in the report is the value judged. The integration never replaces it with a
   fresh poll and never forces a poll before a command.
 - O4 Before sending a step, the integration compares the light's current reported state to what
@@ -203,7 +206,8 @@ Each light is handled by an adapter chosen from the entity's platform and device
 
 - P1 Saved per group, per light: override kind (none/soft/hard), held level, color override,
   override timestamp, last commanded brightness/color, last reported brightness, time of an
-  unjudged manual level (O9, D2), last preload value, circadian-active flag. Per group: the Disable Manual Overrides switch.
+  unjudged manual level (O9, D2), the reading at the last command if it has not changed since
+  (O2), last preload value, circadian-active flag. Per group: the Disable Manual Overrides switch.
 - P2 Saves are in-memory first and written with a short delay. Concurrent lights cannot overwrite
   each other.
 - P3 Removing a light from a group deletes its saved state.

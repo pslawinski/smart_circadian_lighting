@@ -193,6 +193,8 @@ class Light:
             "commanded_kelvin": st.commanded_kelvin,
             "last_level": st.last_level,
             "manual_since": _iso(st.manual_since),
+            "unmoved": st.unmoved,
+            "unmoved_kelvin": st.unmoved_kelvin,
             "preloaded": self.adapter.preloaded,
             "enabled": self.enabled,
         }
@@ -207,6 +209,8 @@ class Light:
             commanded_kelvin=data.get("commanded_kelvin"),
             last_level=data.get("last_level"),
             manual_since=_dt(data.get("manual_since")),
+            unmoved=data.get("unmoved"),
+            unmoved_kelvin=data.get("unmoved_kelvin"),
         )
         self.adapter.preloaded = data.get("preloaded")
         self.enabled = data.get("enabled", True)
